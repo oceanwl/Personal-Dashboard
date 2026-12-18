@@ -123,7 +123,7 @@ async function fetchExternalCalendar(rawUrl: string): Promise<{ body: Buffer; co
     const resp = await fetch(safeUrl.toString(), {
       method: 'GET',
       redirect: 'manual',
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(20000),
       headers: {
         'User-Agent': 'WorkTracker-CalendarSync/1.0',
         Accept: 'text/calendar, application/zip, text/plain, */*',

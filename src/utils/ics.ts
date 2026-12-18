@@ -838,50 +838,65 @@ export async function downloadUrlAsIcsFile(normUrl: string, rowName: string): Pr
 
   const tryParseCalendarText = (raw: string): string | null => {
     const txt = (raw || '').trim();
+    const lineMatch = txt.match(/(?:^|\r?\n)(BEGIN:VCALENDAR[\s\S]*END:VCALENDAR)/i);
+    if (lineMatch) return repairCollapsedIcsNewlines(lineMatch[1]);
     const match = txt.match(/BEGIN:VCALENDAR[\s\S]*END:VCALENDAR/i);
     if (match) return repairCollapsedIcsNewlines(match[0]);
     if (/BEGIN:VCALENDAR/i.test(txt)) return repairCollapsedIcsNewlines(txt);
     return null;
   };
 
-  // Primary path: in-app Express server proxy (avoids browser CORS blocks on Outlook, Google, iCloud)
-  try {
+  const tryFetchAndParse = async (
+    fetchUrl: string,
+    init: RequestInit,
+    timeoutMs: number
+  ): Promise<File | null> => {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 16000);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      const resp = await fetch('/api/ics-proxy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: normUrl }),
-        signal: ctrl.signal,
-      });
-      if (resp.ok) {
-        const rawText = await extractIcsTextFromBuffer(await resp.arrayBuffer());
-        const parsedIcs = tryParseCalendarText(rawText);
-        if (parsedIcs) {
-          return new File([parsedIcs], `${safeBase}.ics`, { type: 'text/calendar' });
-        }
-      }
+      const resp = await fetch(fetchUrl, { ...init, signal: ctrl.signal });
+      if (!resp.ok) return null;
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('text/html')) return null;
+      const rawText = await extractIcsTextFromBuffer(await resp.arrayBuffer());
+      const parsedIcs = tryParseCalendarText(rawText);
+      if (!parsedIcs) return null;
+      return new File([parsedIcs], `${safeBase}.ics`, { type: 'text/calendar' });
+    } catch {
+      return null;
     } finally {
       clearTimeout(timer);
     }
-  } catch {
-    // Fall through to direct browser fetch
+  };
+
+  // Primary path: in-app Express server proxy (avoids browser CORS blocks on Outlook, Google, iCloud)
+  const proxiedFile = await tryFetchAndParse(
+    '/api/ics-proxy',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: normUrl }),
+    },
+    22000
+  );
+  if (proxiedFile) return proxiedFile;
+
+  // Fallback 1: direct fetch (for local/CORS-enabled feeds)
+  const directFile = await tryFetchAndParse(normUrl, {}, 8000);
+  if (directFile) return directFile;
+
+  // Fallback 2: CORS-enabled relay proxies for static hosting (e.g. GitHub Pages web & mobile PWA)
+  const relayUrls = [
+    `https://r.jina.ai/${normUrl}`,
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(normUrl)}`,
+    `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(normUrl)}`,
+  ];
+  for (const relayUrl of relayUrls) {
+    const relayFile = await tryFetchAndParse(relayUrl, {}, 20000);
+    if (relayFile) return relayFile;
   }
 
-  // Fallback path: direct fetch (for local/CORS-enabled feeds)
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8000);
-  try {
-    const resp = await fetch(normUrl, { signal: ctrl.signal });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const rawText = await extractIcsTextFromBuffer(await resp.arrayBuffer());
-    const parsedIcs = tryParseCalendarText(rawText);
-    if (!parsedIcs) throw new Error('Response is not a valid ICS calendar');
-    return new File([parsedIcs], `${safeBase}.ics`, { type: 'text/calendar' });
-  } finally {
-    clearTimeout(timer);
-  }
+  throw new Error('Unable to fetch valid ICS calendar from URL');
 }
 
 function escIcs(s: string): string {
