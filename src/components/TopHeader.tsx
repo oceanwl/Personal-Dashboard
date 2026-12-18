@@ -23,6 +23,7 @@ import type {
   ThemeMode,
 } from '../types/tracker';
 import { ThemePopover } from './ThemePopover';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopHeaderProps {
   appTab: AppTab;
@@ -201,7 +202,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       </div>
 
       {/* Right: Actions */}
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0">
+        <PWAInstallButton />
         {!mobileSearchOpen && (
           <button
             type="button"
