@@ -16,10 +16,11 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         onClick={install}
         title="Install Application"
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--accent)] bg-[var(--a-dim)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white text-xs font-semibold transition-all shadow-xs cursor-pointer"
+        className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-[var(--accent)] bg-[var(--a-dim)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white text-xs font-semibold transition-all shadow-xs cursor-pointer"
       >
         <Download className="w-3.5 h-3.5" />
-        <span>Install App</span>
+        <span className="hidden sm:inline">Install App</span>
+        <span className="sm:hidden">Install</span>
       </button>
     );
   }
@@ -30,16 +31,23 @@ export const PWAInstallButton: React.FC = () => {
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          title="Install on iOS"
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] text-xs font-semibold transition-all shadow-xs cursor-pointer"
+          title="Install on iPhone or iPad"
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] text-xs font-semibold transition-all shadow-xs cursor-pointer"
         >
           <Share className="w-3.5 h-3.5" />
-          <span>Install App</span>
+          <span className="hidden sm:inline">Install App</span>
+          <span className="sm:hidden">Install</span>
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-            <div className="w-full max-w-sm rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-6 shadow-2xl flex flex-col gap-4 text-left">
+          <div
+            onClick={() => setShowIOSGuide(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-6 shadow-2xl flex flex-col gap-4 text-left"
+            >
               <h3 className="font-display text-base font-bold text-[var(--text)]">
                 Install on iPhone or iPad
               </h3>

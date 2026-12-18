@@ -6,7 +6,19 @@ const IDB_STORE = 'state';
 const IDB_KEY = 'tracker_data_v1';
 const UI_LS_KEY = 'wt_ui_prefs_v1';
 const VIEW_LS_KEY = 'wt_view_prefs_v1';
-export const SEED_SNAPSHOT_URL = '/assets/aistudio/work-tracker-2026-12-18_0e386d1c.json';
+export function getSeedSnapshotUrl(): string {
+  if (typeof document !== 'undefined' && document.baseURI) {
+    try {
+      return new URL(
+        'assets/aistudio/work-tracker-2026-12-18_0e386d1c.json',
+        document.baseURI
+      ).toString();
+    } catch {
+      // fall through
+    }
+  }
+  return './assets/aistudio/work-tracker-2026-12-18_0e386d1c.json';
+}
 
 export const DEFAULT_THEME: ThemeConfig = {
   mode: 'dark',
@@ -288,7 +300,15 @@ export async function fetchServerSyncState(sinceRevision?: number): Promise<Serv
   if (!resp.ok) {
     throw new Error(`Sync fetch failed (${resp.status})`);
   }
-  return (await resp.json()) as ServerSyncResponse;
+  const ct = resp.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) {
+    throw new Error('Static host returned non-JSON sync response');
+  }
+  const data = (await resp.json()) as ServerSyncResponse;
+  if (typeof data?.revision !== 'number') {
+    throw new Error('Invalid sync payload');
+  }
+  return data;
 }
 
 export async function pushServerSyncState(
@@ -351,7 +371,7 @@ export async function resetServerSyncState(
 }
 
 export async function fetchBundledSeedData(): Promise<TrackerData> {
-  const resp = await fetch(SEED_SNAPSHOT_URL);
+  const resp = await fetch(getSeedSnapshotUrl());
   if (!resp.ok) {
     throw new Error(`Unable to load built-in workspace data (${resp.status})`);
   }
@@ -362,10 +382,11 @@ export async function fetchBundledSeedData(): Promise<TrackerData> {
 export async function loadInitialTrackerData(): Promise<{
   data: TrackerData;
   revision: number;
+  hasSyncBackend: boolean;
 }> {
   const savedPrefs = loadLocalViewPrefs();
 
-  // 1. Authoritative Express sync server (cross-device source of truth)
+  // 1. Authoritative Express sync server (when running with Node backend)
   try {
     const remote = await fetchServerSyncState();
     if (!remote.unchanged && remote.state) {
@@ -375,17 +396,17 @@ export async function loadInitialTrackerData(): Promise<{
       });
       saveThemePrefsSync(merged.themeCfg);
       void persistIdb(merged);
-      return { data: merged, revision: remote.revision };
+      return { data: merged, revision: remote.revision, hasSyncBackend: true };
     }
   } catch {
-    // Offline fallback below
+    // Static host (e.g. GitHub Pages) or offline fallback below
   }
 
-  // 2. IndexedDB offline cache
+  // 2. IndexedDB offline/browser cache
   const idbData = await readIdb();
   if (idbData && Array.isArray(idbData.workstreams)) {
     const hydrated = hydrateTrackerData({ ...idbData, ...(savedPrefs || {}) });
-    return { data: hydrated, revision: 0 };
+    return { data: hydrated, revision: 0, hasSyncBackend: false };
   }
 
   // 3. Legacy localStorage migration fallback
@@ -396,7 +417,7 @@ export async function loadInitialTrackerData(): Promise<{
         const parsed = JSON.parse(r) as Partial<TrackerData>;
         const hydrated = hydrateTrackerData({ ...parsed, ...(savedPrefs || {}) });
         await persistIdb(hydrated);
-        return { data: hydrated, revision: 0 };
+        return { data: hydrated, revision: 0, hasSyncBackend: false };
       }
     }
   } catch {
@@ -408,9 +429,9 @@ export async function loadInitialTrackerData(): Promise<{
     const seeded = await fetchBundledSeedData();
     await persistIdb(seeded);
     saveThemePrefsSync(seeded.themeCfg);
-    return { data: seeded, revision: 0 };
+    return { data: seeded, revision: 0, hasSyncBackend: false };
   } catch {
-    return { data: EMPTY_TRACKER_DATA, revision: 0 };
+    return { data: EMPTY_TRACKER_DATA, revision: 0, hasSyncBackend: false };
   }
 }
 

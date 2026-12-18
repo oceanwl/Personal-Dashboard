@@ -6,6 +6,7 @@ import { ConfirmDialog } from './components/ConfirmDialog';
 import { FilterBar } from './components/FilterBar';
 import { LeftSidebar } from './components/LeftSidebar';
 import { MobileNav } from './components/MobileNav';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { RightSidebar } from './components/RightSidebar';
 import { SearchResults } from './components/SearchResults';
 import { StepModal } from './components/StepModal';
@@ -19,6 +20,7 @@ import {
   connectSyncWebSocket,
   EMPTY_TRACKER_DATA,
   extractSyncedPayload,
+  fetchBundledSeedData,
   fetchServerSyncState,
   hydrateTrackerData,
   loadInitialTrackerData,
@@ -153,6 +155,7 @@ export default function App() {
   const isRemoteUpdateRef = useRef<boolean>(false);
   const isUndoUpdateRef = useRef<boolean>(false);
   const hasPendingLocalSyncRef = useRef<boolean>(false);
+  const hasSyncBackendRef = useRef<boolean>(false);
   const hasAutoSyncedOnOpenRef = useRef<boolean>(false);
 
   const prevCommittedRef = useRef<{
@@ -201,7 +204,7 @@ export default function App() {
   );
 
   const pullLatestFromServer = useCallback(async () => {
-    if (hasPendingLocalSyncRef.current) return;
+    if (!hasSyncBackendRef.current || hasPendingLocalSyncRef.current) return;
     try {
       const res = await fetchServerSyncState(lastKnownRevisionRef.current);
       if (!res.unchanged && res.state && res.revision > lastKnownRevisionRef.current) {
@@ -215,8 +218,9 @@ export default function App() {
   // Load initial workspace from Express sync server (with local offline fallback)
   useEffect(() => {
     let active = true;
-    loadInitialTrackerData().then(({ data: loaded, revision }) => {
+    loadInitialTrackerData().then(({ data: loaded, revision, hasSyncBackend }) => {
       if (!active) return;
+      hasSyncBackendRef.current = hasSyncBackend;
       isRemoteUpdateRef.current = true;
       lastKnownRevisionRef.current = revision;
       const synced = extractSyncedPayload(loaded);
@@ -238,7 +242,7 @@ export default function App() {
 
   // Live cross-device sync via WebSocket + reconnect/focus reconciliation
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !hasSyncBackendRef.current) return;
 
     const disposeWs = connectSyncWebSocket({
       onHello: (rev) => {
@@ -444,8 +448,13 @@ export default function App() {
       return;
     }
 
-    hasPendingLocalSyncRef.current = true;
+    hasPendingLocalSyncRef.current = hasSyncBackendRef.current;
     void saveLocalCache(currentSnapshot);
+
+    if (!hasSyncBackendRef.current) {
+      lastSyncedStrRef.current = syncedPayloadStr;
+      return;
+    }
 
     const timer = window.setTimeout(() => {
       const targetStr = syncedPayloadStr;
@@ -1682,8 +1691,13 @@ export default function App() {
       onConfirm: async () => {
         setConfirmState(null);
         try {
-          const res = await resetServerSyncState(clientIdRef.current);
-          applyRemoteSnapshot(res.state, res.revision);
+          if (hasSyncBackendRef.current) {
+            const res = await resetServerSyncState(clientIdRef.current);
+            applyRemoteSnapshot(res.state, res.revision);
+          } else {
+            const seeded = await fetchBundledSeedData();
+            applyRemoteSnapshot(seeded, 0);
+          }
           setActivePrepEvent(null);
           showToast('Restored initial saved workspace');
         } catch {
@@ -2178,6 +2192,8 @@ export default function App() {
         onConfirm={() => confirmState?.onConfirm()}
         onCancel={() => setConfirmState(null)}
       />
+
+      <OfflineIndicator />
 
       {/* Toast */}
       <div

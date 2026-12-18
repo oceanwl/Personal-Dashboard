@@ -53,9 +53,24 @@ export function isEffectiveDark(themeCfg: ThemeConfig): boolean {
 export function applyThemeToDom(themeCfg: ThemeConfig): boolean {
   const dark = isEffectiveDark(themeCfg);
   const root = document.documentElement;
+  const preset = themeCfg.darkPreset || 'nordic';
   root.setAttribute('data-theme', dark ? 'dark' : 'light');
-  root.setAttribute('data-dark-preset', themeCfg.darkPreset || 'nordic');
+  root.setAttribute('data-dark-preset', preset);
   root.setAttribute('data-accent', themeCfg.accent || 'emerald');
+
+  if (typeof document !== 'undefined') {
+    const themeColor = !dark
+      ? '#FFFFFF'
+      : preset === 'obsidian'
+        ? '#0E1015'
+        : preset === 'nordic'
+          ? '#212836'
+          : preset === 'espresso'
+            ? '#1C1917'
+            : '#131A29';
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', themeColor);
+  }
   return dark;
 }
 
