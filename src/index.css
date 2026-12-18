@@ -175,17 +175,17 @@ html[data-accent="amber"] {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
 
-  .font-mono-num {
-    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-    font-variant-numeric: tabular-nums;
-  }
-
   mark {
     background: var(--mark-bg);
     color: inherit;
     border-radius: 3px;
     padding: 0 2px;
   }
+}
+
+@utility font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 html,
@@ -199,6 +199,10 @@ body,
   display: none;
   width: 0;
   height: 0;
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 .pb-safe {

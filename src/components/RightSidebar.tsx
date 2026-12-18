@@ -258,7 +258,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       {/* Selected Date Agenda */}
       <div className="p-3 flex flex-col gap-2 flex-1">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--light)] font-mono-num">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--light)] tabular-nums">
             {selectedDate === todayStr ? 'Selected · Today' : `Selected · ${fmtD(selectedDate)}`}
           </span>
           <button

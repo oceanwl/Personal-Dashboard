@@ -91,7 +91,7 @@ export const RemindersPanel: React.FC<RemindersPanelProps> = ({
                   onClick={() => onJumpToTask(ws.id, task.id)}
                   className="group relative px-3 py-2.5 min-h-[44px] hover:bg-[var(--s2)] cursor-pointer flex flex-col justify-center gap-0.5 pr-9"
                 >
-                  <div className={`text-[10px] font-bold font-mono-num ${toneClass(tone)}`}>
+                  <div className={`text-[10px] font-bold tabular-nums ${toneClass(tone)}`}>
                     {text}
                   </div>
                   <div className="text-xs font-medium text-[var(--text)] truncate">

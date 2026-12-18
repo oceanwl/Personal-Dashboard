@@ -61,7 +61,7 @@ export const ThemePopover: React.FC<ThemePopoverProps> = ({
   return (
     <div
       ref={popRef}
-      className="fixed top-14 right-3 sm:right-4 w-[280px] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 shadow-[var(--sh-lg)] z-[180] flex flex-col gap-3"
+      className="fixed top-[calc(3.25rem+env(safe-area-inset-top,0px))] lg:top-14 right-3 sm:right-4 w-[280px] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 shadow-[var(--sh-lg)] z-[180] flex flex-col gap-3"
     >
       <div>
         <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--light)] mb-1.5">

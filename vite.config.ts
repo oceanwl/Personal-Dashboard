@@ -23,8 +23,8 @@ export default defineConfig(() => {
           short_name: 'Dashboard',
           description:
             'Responsive desktop and mobile workstream, task, reminder, and calendar dashboard.',
-          theme_color: '#131A29',
-          background_color: '#0B0F19',
+          theme_color: '#212836',
+          background_color: '#181D27',
           display: 'standalone',
           orientation: 'any',
           start_url: './',

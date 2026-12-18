@@ -492,7 +492,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
       <aside className="bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-[var(--sh)] flex flex-col lg:max-h-[calc(100vh-96px)] overflow-hidden lg:sticky lg:top-0">
         <div className="p-3 bg-[var(--s2)] border-b border-[var(--border)] flex flex-col gap-2 overflow-y-auto flex-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--light)] font-mono-num">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--light)] tabular-nums">
               Selected · {fmtD(selectedDate)}
             </span>
             <button

@@ -72,87 +72,172 @@ export const WorkstreamCard: React.FC<WorkstreamCardProps> = ({
 
   return (
     <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border)] p-4 sm:p-6 shadow-[var(--sh)] hover:shadow-md transition-all duration-200">
-      <div className="flex items-start justify-between gap-3.5 sm:gap-5">
-        {/* Left Column: Title, Metadata, Current Focus, Remarks */}
-        <div className="flex-1 min-w-0 text-left">
-          {/* Workstream Title & Quick Switcher */}
-          <div className="relative inline-flex items-center gap-2 group/switch cursor-pointer max-w-full">
-            <h2 className="font-display text-[18px] sm:text-[21px] font-bold tracking-tight text-[var(--text)] group-hover/switch:text-[var(--accent)] transition-colors break-words">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto_auto_1fr] sm:grid-rows-[auto_auto_1fr] items-start gap-x-3.5 sm:gap-x-5">
+        {/* 1. Workstream Title & Quick Switcher: full width on mobile, col 1 row 1 on desktop */}
+        <div className="relative col-span-2 sm:col-span-1 sm:col-start-1 sm:row-start-1 flex sm:inline-flex items-center justify-between sm:justify-start gap-2 group/switch cursor-pointer w-full sm:w-auto max-w-full sm:justify-self-start mb-3 sm:mb-0">
+          <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
+            <h2 className="font-display text-[clamp(12px,3.5vw,15px)] sm:text-[21px] font-bold tracking-tight text-[var(--text)] group-hover/switch:text-[var(--accent)] transition-colors break-words">
               {ws.name}
             </h2>
-            {workstreams.length > 1 && onSelectWs && (
-              <ChevronDown className="w-4 h-4 text-[var(--muted)] group-hover/switch:text-[var(--accent)] transition-transform group-hover/switch:translate-y-0.5 shrink-0" />
-            )}
             {ws.archived && (
-              <span className="text-xs font-normal text-[var(--muted)] ml-1">
+              <span className="text-xs font-normal text-[var(--muted)]">
                 (archived)
               </span>
             )}
-            {workstreams.length > 1 && onSelectWs && (
-              <select
-                aria-label="Switch workstream"
-                value={ws.id}
-                onChange={(e) => onSelectWs(e.target.value)}
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-              >
-                {workstreams
-                  .filter((w) => !w.archived)
-                  .map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                {workstreams.some((w) => w.archived) && (
-                  <optgroup label="Archived">
-                    {workstreams
-                      .filter((w) => w.archived)
-                      .map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name} (Archived)
-                        </option>
-                      ))}
-                  </optgroup>
-                )}
-              </select>
-            )}
           </div>
-
-          {/* Clean Unboxed Metadata Line */}
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)] mt-1.5 mb-3.5">
-            <span
-              className="inline-flex items-center gap-1.5 font-semibold text-[12px]"
-              style={{ color: col }}
+          {workstreams.length > 1 && onSelectWs && (
+            <ChevronDown className="w-4 h-4 text-[var(--muted)] group-hover/switch:text-[var(--accent)] transition-transform group-hover/switch:translate-y-0.5 shrink-0 ml-auto sm:ml-0" />
+          )}
+          {workstreams.length > 1 && onSelectWs && (
+            <select
+              aria-label="Switch workstream"
+              value={ws.id}
+              onChange={(e) => onSelectWs(e.target.value)}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
             >
-              <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ background: col }}
-              />
-              {PRIORITY_LABEL[ws.priority]} Priority
+              {workstreams
+                .filter((w) => !w.archived)
+                .map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              {workstreams.some((w) => w.archived) && (
+                <optgroup label="Archived">
+                  {workstreams
+                    .filter((w) => w.archived)
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} (Archived)
+                      </option>
+                    ))}
+                </optgroup>
+              )}
+            </select>
+          )}
+        </div>
+
+        {/* 2. Ghost Action Buttons: col 2 row 2 on mobile (aligned with Current Focus), col 2 row 1 on desktop */}
+        <div className="col-start-2 row-start-2 sm:col-start-2 sm:row-start-1 justify-self-center flex items-center justify-center gap-1 mb-1.5 sm:mb-0">
+          <button
+            type="button"
+            onClick={onEdit}
+            title="Edit workstream"
+            aria-label="Edit workstream"
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] hover:scale-105 active:scale-95 cursor-pointer transition-all"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            title="Delete workstream"
+            aria-label="Delete workstream"
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--tag-crit-bg)] hover:text-[var(--crit)] hover:scale-105 active:scale-95 cursor-pointer transition-all"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+          {ws.archived ? (
+            <button
+              type="button"
+              onClick={onUnarchive}
+              title="Restore workstream"
+              aria-label="Restore workstream"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] hover:scale-105 active:scale-95 cursor-pointer transition-all"
+            >
+              <ArchiveRestore className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onArchive}
+              title="Archive workstream"
+              aria-label="Archive workstream"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] hover:scale-105 active:scale-95 cursor-pointer transition-all"
+            >
+              <Archive className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* 3. Completion Circle: col 2 row 3 on mobile, col 2 row 2-3 top-aligned with Priority on desktop */}
+        <div className="col-start-2 row-start-3 sm:col-start-2 sm:row-start-2 sm:row-span-2 justify-self-center sm:self-start sm:mt-3 relative w-[78px] h-[78px] sm:w-[104px] sm:h-[104px] shrink-0">
+          <svg
+            width="104"
+            height="104"
+            viewBox="0 0 78 78"
+            className="w-full h-full -rotate-90 block"
+          >
+            <circle
+              cx="39"
+              cy="39"
+              r={R}
+              fill="none"
+              stroke="var(--s3)"
+              strokeWidth="6"
+            />
+            <circle
+              cx="39"
+              cy="39"
+              r={R}
+              fill="none"
+              strokeWidth="6"
+              strokeLinecap="round"
+              style={{
+                stroke: col,
+                strokeDasharray: circ.toFixed(2),
+                strokeDashoffset: offset.toFixed(2),
+                transition: 'stroke-dashoffset 0.6s cubic-bezier(0.16, 1, 0.3, 1)',
+              }}
+            />
+          </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+            <span className="font-mono-num text-[16px] sm:text-[21px] font-extrabold tracking-tight leading-none text-[var(--text)]">
+              {prog}%
             </span>
-
-            {ws.deadline && (
-              <>
-                <span className="text-[var(--light)]" aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => onSelectDate(ws.deadline)}
-                  className={`inline-flex items-center gap-1.5 font-mono-num text-[12px] hover:text-[var(--text)] transition-colors cursor-pointer ${
-                    od ? 'text-[var(--crit)] font-semibold' : 'text-[var(--muted)]'
-                  }`}
-                >
-                  <CalendarIcon className="w-3.5 h-3.5 shrink-0" />
-                  <span>Due {fmtD(ws.deadline)}{dlSuffix}</span>
-                </button>
-              </>
-            )}
+            <span className="font-mono-num text-[9px] sm:text-[10.5px] font-medium text-[var(--muted)] mt-0.5 sm:mt-1">
+              {totalSteps ? `${doneSteps}/${totalSteps} steps` : `${tasks.length} tasks`}
+            </span>
           </div>
+        </div>
 
-          {/* Current Focus - Clean without nested container box */}
+        {/* 4. Priority & Due Metadata: under completion circle on mobile, aligned with top of circle on desktop */}
+        <div className="col-start-2 row-start-4 sm:col-start-1 sm:col-span-1 sm:row-start-2 flex flex-col sm:flex-row sm:flex-wrap items-center justify-center sm:justify-start gap-1 sm:gap-2 text-[11px] sm:text-xs text-[var(--muted)] mt-1.5 sm:mt-3.5 mb-0 sm:mb-3.5 max-w-[108px] sm:max-w-none justify-self-center sm:justify-self-start text-center sm:text-left">
+          <span
+            className="inline-flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 font-semibold text-[11px] sm:text-[12px] leading-tight"
+            style={{ color: col }}
+          >
+            <span
+              className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0"
+              style={{ background: col }}
+            />
+            <span>{PRIORITY_LABEL[ws.priority]} Priority</span>
+          </span>
+
+          {ws.deadline && (
+            <>
+              <span className="hidden sm:inline text-[var(--light)]" aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => onSelectDate(ws.deadline)}
+                className={`inline-flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 tabular-nums text-[11px] sm:text-[12px] leading-snug hover:text-[var(--text)] transition-colors cursor-pointer ${
+                  od ? 'text-[var(--crit)] font-semibold' : 'text-[var(--muted)]'
+                }`}
+              >
+                <CalendarIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <span>Due {fmtD(ws.deadline)}{dlSuffix}</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* 5. Current Focus & Remarks: pushed up to align with action buttons on mobile, below Priority on desktop */}
+        <div className="col-start-1 row-start-2 row-span-3 sm:col-start-1 sm:row-start-3 sm:row-span-1 min-w-0 text-left">
           <div className="flex flex-col gap-1.5">
-            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--light)] flex items-center gap-1.5">
+            <div className="min-h-7 sm:min-h-0 text-[10.5px] font-bold uppercase tracking-wider text-[var(--light)] flex items-center gap-1.5">
               <span>Current Focus</span>
               {focus.length > 0 && (
-                <span className="font-mono-num text-[10.5px] font-normal text-[var(--muted)]">
+                <span className="tabular-nums text-[10.5px] font-normal text-[var(--muted)]">
                   · {focus.length} active
                 </span>
               )}
@@ -211,92 +296,6 @@ export const WorkstreamCard: React.FC<WorkstreamCardProps> = ({
               {ws.remarks}
             </div>
           )}
-        </div>
-
-        {/* Right Column: Ghost Action Buttons directly above Progress Circle */}
-        <div className="shrink-0 flex flex-col items-center justify-between gap-3 self-stretch">
-          <div className="flex items-center justify-center gap-1">
-            <button
-              type="button"
-              onClick={onEdit}
-              title="Edit workstream"
-              aria-label="Edit workstream"
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] hover:scale-105 active:scale-95 cursor-pointer transition-all"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={onDelete}
-              title="Delete workstream"
-              aria-label="Delete workstream"
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--tag-crit-bg)] hover:text-[var(--crit)] hover:scale-105 active:scale-95 cursor-pointer transition-all"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-            {ws.archived ? (
-              <button
-                type="button"
-                onClick={onUnarchive}
-                title="Restore workstream"
-                aria-label="Restore workstream"
-                className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] hover:scale-105 active:scale-95 cursor-pointer transition-all"
-              >
-                <ArchiveRestore className="w-3.5 h-3.5" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onArchive}
-                title="Archive workstream"
-                aria-label="Archive workstream"
-                className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] hover:scale-105 active:scale-95 cursor-pointer transition-all"
-              >
-                <Archive className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* Completion Circle */}
-          <div className="relative w-[96px] h-[96px] sm:w-[104px] sm:h-[104px] shrink-0 mt-auto">
-            <svg
-              width="104"
-              height="104"
-              viewBox="0 0 78 78"
-              className="w-full h-full -rotate-90 block"
-            >
-              <circle
-                cx="39"
-                cy="39"
-                r={R}
-                fill="none"
-                stroke="var(--s3)"
-                strokeWidth="6"
-              />
-              <circle
-                cx="39"
-                cy="39"
-                r={R}
-                fill="none"
-                strokeWidth="6"
-                strokeLinecap="round"
-                style={{
-                  stroke: col,
-                  strokeDasharray: circ.toFixed(2),
-                  strokeDashoffset: offset.toFixed(2),
-                  transition: 'stroke-dashoffset 0.6s cubic-bezier(0.16, 1, 0.3, 1)',
-                }}
-              />
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-              <span className="font-mono-num text-[19px] sm:text-[21px] font-extrabold tracking-tight leading-none text-[var(--text)]">
-                {prog}%
-              </span>
-              <span className="font-mono-num text-[10px] sm:text-[10.5px] font-medium text-[var(--muted)] mt-1">
-                {totalSteps ? `${doneSteps}/${totalSteps} steps` : `${tasks.length} tasks`}
-              </span>
-            </div>
-          </div>
         </div>
       </div>
     </div>

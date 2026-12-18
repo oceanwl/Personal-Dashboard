@@ -184,7 +184,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                       <>
                         <span>·</span>
                         <span
-                          className={`inline-flex items-center gap-1 font-mono-num ${
+                          className={`inline-flex items-center gap-1 tabular-nums ${
                             od ? 'text-[var(--crit)] font-semibold' : ''
                           }`}
                         >
@@ -271,7 +271,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                         <Repeat className="w-3 h-3" /> Recurring ·
                       </span>
                     )}
-                    <span className="font-mono-num">{fmtD(ev.date)}</span>
+                    <span className="tabular-nums">{fmtD(ev.date)}</span>
                   </div>
                   <div className="text-[13.5px] font-semibold">
                     <HighlightText text={ev.title} query={q} />

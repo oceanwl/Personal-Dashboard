@@ -49,7 +49,7 @@ export const MeetingBriefEditor: React.FC<MeetingBriefEditorProps> = ({
           <div className="text-[13px] font-semibold text-[var(--text)] mt-0.5 break-words">
             {activePrepEvent.rawTitle || activePrepEvent.title}
           </div>
-          <div className="text-[11px] text-[var(--muted)] font-mono-num">
+          <div className="text-[11px] text-[var(--muted)] tabular-nums">
             {fmtD(activePrepEvent.dateStr)}
             {activePrepEvent.time ? ` · ${activePrepEvent.time}` : ''} · {activePrepEvent.calLabel}
           </div>

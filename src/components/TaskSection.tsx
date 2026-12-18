@@ -227,7 +227,7 @@ export const TaskSection: React.FC<TaskSectionProps> = ({
                             <span>{step.title}</span>
                             {step.reminder && (
                               <span
-                                className="inline-flex items-center gap-1 text-[10.5px] text-[var(--accent)] font-mono-num"
+                                className="inline-flex items-center gap-1 text-[10.5px] text-[var(--accent)] tabular-nums"
                                 title={
                                   step.reminderDate
                                     ? `Reminder: ${fmtD(step.reminderDate)}`
@@ -527,7 +527,7 @@ export const TaskSection: React.FC<TaskSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectDate(task.due)}
-                    className="inline-flex items-center gap-1.5 text-xs text-[var(--muted)] hover:text-[var(--text)] transition-colors cursor-pointer font-mono-num"
+                    className="inline-flex items-center gap-1.5 text-xs text-[var(--muted)] hover:text-[var(--text)] transition-colors cursor-pointer tabular-nums"
                   >
                     <CalendarIcon className="w-3.5 h-3.5" />
                     <span>Due {fmtD(task.due)}</span>
@@ -716,7 +716,7 @@ export const TaskSection: React.FC<TaskSectionProps> = ({
                   </span>
                   {t.due && (
                     <span
-                      className={`hidden sm:inline font-mono-num text-[11px] shrink-0 ${
+                      className={`hidden sm:inline tabular-nums text-[11px] shrink-0 ${
                         od ? 'text-[var(--crit)] font-semibold' : 'text-[var(--muted)]'
                       }`}
                     >
