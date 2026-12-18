@@ -1,0 +1,312 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Calendar as CalendarIcon,
+  Download,
+  LayoutGrid,
+  ListChecks,
+  Menu,
+  MoreVertical,
+  Palette,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Undo2,
+  Upload,
+  X,
+} from 'lucide-react';
+import type {
+  AccentKey,
+  AppTab,
+  DarkPreset,
+  FilterState,
+  ThemeConfig,
+  ThemeMode,
+} from '../types/tracker';
+import { ThemePopover } from './ThemePopover';
+
+interface TopHeaderProps {
+  appTab: AppTab;
+  onSetAppTab: (tab: AppTab) => void;
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
+  filters: FilterState;
+  onChangeFilter: <K extends keyof FilterState>(key: K, value: FilterState[K]) => void;
+  onClearSearch: () => void;
+  onToggleFilterBar: () => void;
+  themeCfg: ThemeConfig;
+  canUndo: boolean;
+  onUndo: () => void;
+  onChangeThemeMode: (mode: ThemeMode) => void;
+  onChangeDarkPreset: (preset: DarkPreset) => void;
+  onChangeAccent: (accent: AccentKey) => void;
+  onExportJson: () => void;
+  onImportJson: () => void;
+  onResetDefaultData: () => void;
+  searchInputRef: React.RefObject<HTMLInputElement | null>;
+}
+
+export const TopHeader: React.FC<TopHeaderProps> = ({
+  appTab,
+  onSetAppTab,
+  onToggleSidebar,
+  filters,
+  onChangeFilter,
+  onClearSearch,
+  onToggleFilterBar,
+  themeCfg,
+  canUndo,
+  onUndo,
+  onChangeThemeMode,
+  onChangeDarkPreset,
+  onChangeAccent,
+  onExportJson,
+  onImportJson,
+  onResetDefaultData,
+  searchInputRef,
+}) => {
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [dataMenuOpen, setDataMenuOpen] = useState(false);
+  const themeBtnRef = useRef<HTMLButtonElement>(null);
+  const dataMenuRef = useRef<HTMLDivElement>(null);
+
+  const hasActiveFilter =
+    filters.status !== 'all' || filters.priority !== 'all' || filters.due !== 'all';
+
+  useEffect(() => {
+    if (!dataMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (dataMenuRef.current && !dataMenuRef.current.contains(e.target as Node)) {
+        setDataMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [dataMenuOpen]);
+
+  return (
+    <header className="bg-[var(--surface)] border-b border-[var(--border)] px-3 lg:px-4 h-12 lg:h-[54px] flex items-center justify-between gap-2 lg:gap-3 sticky top-0 z-50 shrink-0">
+      {/* Left: Brand + Desktop Tabs */}
+      {!mobileSearchOpen && (
+        <div className="flex items-center gap-2 shrink-0 min-w-0">
+          <button
+            type="button"
+            onClick={onToggleSidebar}
+            disabled={appTab === 'calendar'}
+            title="Toggle sidebar"
+            className="hidden lg:flex w-8 h-8 rounded-lg items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] disabled:opacity-25 disabled:pointer-events-none cursor-pointer transition-colors"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+
+          <div className="flex items-center gap-2">
+            <div
+              className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-white"
+              style={{
+                background: 'var(--accent)',
+                boxShadow: '0 2px 8px var(--a-ring)',
+              }}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </div>
+            <span className="font-display text-[14px] font-bold tracking-tight truncate">
+              Personal Dashboard
+            </span>
+          </div>
+
+          <div className="hidden lg:inline-flex bg-[var(--s2)] border border-[var(--border)] rounded-lg p-[3px] gap-0.5 ml-2">
+            <button
+              type="button"
+              onClick={() => onSetAppTab('tracker')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
+                appTab === 'tracker'
+                  ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--sh)]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              <ListChecks className="w-3.5 h-3.5" />
+              Task
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetAppTab('calendar')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
+                appTab === 'calendar'
+                  ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--sh)]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              <CalendarIcon className="w-3.5 h-3.5" />
+              Calendar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Center: Global Search (Always visible on desktop, expandable on mobile) */}
+      <div
+        className={`${
+          mobileSearchOpen ? 'flex flex-1' : 'hidden lg:flex flex-1 max-w-[440px]'
+        } relative items-center`}
+      >
+        <Search className="w-3.5 h-3.5 text-[var(--light)] absolute left-3 pointer-events-none" />
+        <input
+          ref={searchInputRef}
+          type="text"
+          value={filters.query}
+          onChange={(e) => onChangeFilter('query', e.target.value)}
+          placeholder="Search tasks, steps, workstreams, events…"
+          className="w-full h-9 lg:h-8 bg-[var(--s2)] border border-[var(--border)] rounded-lg pl-8 pr-20 text-[13px] lg:text-[12.5px] text-[var(--text)] placeholder:text-[var(--light)] outline-none focus:bg-[var(--input-bg)] focus:border-[var(--accent)] transition-all"
+        />
+        <div className="absolute right-1.5 flex items-center gap-1">
+          {filters.query ? (
+            <button
+              type="button"
+              onClick={onClearSearch}
+              title="Clear search"
+              className="w-6 h-6 rounded-full bg-[var(--s3)] text-[var(--muted)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          ) : (
+            <span className="hidden lg:inline-block text-[10px] font-mono-num text-[var(--light)] border border-[var(--border)] bg-[var(--surface)] rounded px-1.5 py-0.5 pointer-events-none">
+              /
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={onToggleFilterBar}
+            title="Toggle filters"
+            className={`relative w-7 h-7 rounded-md flex items-center justify-center cursor-pointer transition-colors ${
+              filters.barOpen
+                ? 'bg-[var(--a-dim)] text-[var(--accent)]'
+                : 'text-[var(--muted)] hover:bg-[var(--s3)] hover:text-[var(--text)]'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            {hasActiveFilter && (
+              <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+            )}
+          </button>
+          {mobileSearchOpen && (
+            <button
+              type="button"
+              onClick={() => setMobileSearchOpen(false)}
+              className="lg:hidden px-2 h-7 text-xs font-medium text-[var(--muted)]"
+            >
+              Done
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Right: Actions */}
+      <div className="flex items-center gap-1 shrink-0">
+        {!mobileSearchOpen && (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileSearchOpen(true);
+              setTimeout(() => searchInputRef.current?.focus(), 40);
+            }}
+            aria-label="Search"
+            className="lg:hidden min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] relative"
+          >
+            <Search className="w-4 h-4" />
+            {(filters.query || hasActiveFilter) && (
+              <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[var(--accent)]" />
+            )}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onUndo}
+          disabled={!canUndo}
+          title={canUndo ? 'Undo last change (Ctrl/Cmd+Z)' : 'Nothing to undo'}
+          aria-label="Undo last change"
+          className="min-w-[40px] min-h-[40px] lg:min-w-[32px] lg:min-h-[32px] lg:w-8 lg:h-8 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
+        >
+          <Undo2 className="w-4 h-4" />
+        </button>
+
+        <button
+          ref={themeBtnRef}
+          type="button"
+          onClick={() => setThemeOpen((o) => !o)}
+          title="Customise Theme & Accent"
+          aria-label="Customise Theme & Accent"
+          className={`min-w-[40px] min-h-[40px] lg:min-w-[32px] lg:min-h-[32px] lg:w-8 lg:h-8 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+            themeOpen
+              ? 'bg-[var(--a-dim)] text-[var(--accent)]'
+              : 'text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)]'
+          }`}
+        >
+          <Palette className="w-4 h-4" />
+        </button>
+
+        {/* Overflow menu for workspace reset */}
+        <div className="relative" ref={dataMenuRef}>
+          <button
+            type="button"
+            onClick={() => setDataMenuOpen((o) => !o)}
+            title="Workspace options"
+            aria-label="Workspace options"
+            className="min-w-[40px] min-h-[40px] lg:min-w-[32px] lg:min-h-[32px] lg:w-8 lg:h-8 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] cursor-pointer transition-colors"
+          >
+            <MoreVertical className="w-4 h-4" />
+          </button>
+
+          {dataMenuOpen && (
+            <div className="absolute right-0 mt-1.5 w-56 rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--sh-lg)] py-1.5 z-[180]">
+              <button
+                type="button"
+                onClick={() => {
+                  setDataMenuOpen(false);
+                  onExportJson();
+                }}
+                className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[var(--text)] hover:bg-[var(--s2)] flex items-center gap-2.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[var(--muted)]" />
+                Export JSON Backup
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDataMenuOpen(false);
+                  onImportJson();
+                }}
+                className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[var(--text)] hover:bg-[var(--s2)] flex items-center gap-2.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-[var(--muted)]" />
+                Import JSON Backup
+              </button>
+              <div className="my-1 border-t border-[var(--border)]" />
+              <button
+                type="button"
+                onClick={() => {
+                  setDataMenuOpen(false);
+                  onResetDefaultData();
+                }}
+                className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[var(--crit)] hover:bg-[var(--tag-crit-bg)] flex items-center gap-2.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Restore Initial Snapshot
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <ThemePopover
+        open={themeOpen}
+        onClose={() => setThemeOpen(false)}
+        themeCfg={themeCfg}
+        onChangeMode={onChangeThemeMode}
+        onChangePreset={onChangeDarkPreset}
+        onChangeAccent={onChangeAccent}
+        anchorRef={themeBtnRef}
+      />
+    </header>
+  );
+};

@@ -1,0 +1,2207 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Layers, Plus } from 'lucide-react';
+import { CalendarSettingsModal } from './components/CalendarSettingsModal';
+import { CalendarTab } from './components/CalendarTab';
+import { ConfirmDialog } from './components/ConfirmDialog';
+import { FilterBar } from './components/FilterBar';
+import { LeftSidebar } from './components/LeftSidebar';
+import { MobileNav } from './components/MobileNav';
+import { RightSidebar } from './components/RightSidebar';
+import { SearchResults } from './components/SearchResults';
+import { StepModal } from './components/StepModal';
+import { TaskModal } from './components/TaskModal';
+import { TaskSection } from './components/TaskSection';
+import { TopHeader } from './components/TopHeader';
+import { WorkstreamCard } from './components/WorkstreamCard';
+import { WorkstreamModal } from './components/WorkstreamModal';
+import {
+  beaconServerSyncState,
+  connectSyncWebSocket,
+  EMPTY_TRACKER_DATA,
+  extractSyncedPayload,
+  fetchServerSyncState,
+  hydrateTrackerData,
+  loadInitialTrackerData,
+  loadThemePrefsSync,
+  mergeRemoteWithLocalView,
+  pushServerSyncState,
+  resetServerSyncState,
+  saveLocalCache,
+  saveLocalViewPrefs,
+  type SyncedWorkspacePayload,
+} from './services/storage';
+import type {
+  AccentKey,
+  AppTab,
+  CalendarAgendaItem,
+  DarkPreset,
+  DragContext,
+  FilterState,
+  IcsEvent,
+  IcsFeed,
+  MobileTab,
+  PriorityLevel,
+  Step,
+  StepColor,
+  TaskLayout,
+  TaskStatus,
+  ThemeMode,
+  TrackerData,
+  Workstream,
+} from './types/tracker';
+import { applyThemeToDom, pickCalMetaDefaults } from './utils/colors';
+import { fmtD, toDateStr, uid } from './utils/dates';
+import {
+  buildCalendarMap,
+  buildExportIcsContent,
+  downloadUrlAsIcsFile,
+  extractIcsFromZipBuffer,
+  normalizeSubscribedUrl,
+  parseIcsContent,
+} from './utils/ics';
+
+interface ConfirmState {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  destructive?: boolean;
+  onConfirm: () => void;
+}
+
+export default function App() {
+  const [data, setData] = useState<TrackerData>(() => ({
+    ...EMPTY_TRACKER_DATA,
+    themeCfg: loadThemePrefsSync(),
+  }));
+  const [ready, setReady] = useState(false);
+
+  const [appTab, setAppTab] = useState<AppTab>('tracker');
+  const [mobileTab, setMobileTab] = useState<MobileTab>('tasks');
+
+  const nowInit = useMemo(() => new Date(), []);
+  const [calYear, setCalYear] = useState(() => nowInit.getFullYear());
+  const [calMonth, setCalMonth] = useState(() => nowInit.getMonth());
+  const [selectedDate, setSelectedDate] = useState(() => toDateStr(nowInit));
+
+  const [filters, setFilters] = useState<FilterState>({
+    query: '',
+    status: 'all',
+    priority: 'all',
+    due: 'all',
+    scope: 'all',
+    barOpen: false,
+  });
+
+  const [effectiveDark, setEffectiveDark] = useState(() =>
+    applyThemeToDom(loadThemePrefsSync())
+  );
+
+  const [activePrepEvent, setActivePrepEvent] = useState<CalendarAgendaItem | null>(null);
+  const [dragCtx, setDragCtx] = useState<DragContext | null>(null);
+
+  // Modals
+  const [wsModalState, setWsModalState] = useState<{
+    open: boolean;
+    editingWs: Workstream | null;
+  }>({ open: false, editingWs: null });
+
+  const [taskModalState, setTaskModalState] = useState<{
+    open: boolean;
+    wsId: string;
+    editingTaskId: string | null;
+    allowWsChoice: boolean;
+    prefillDate: string;
+  }>({
+    open: false,
+    wsId: '',
+    editingTaskId: null,
+    allowWsChoice: false,
+    prefillDate: '',
+  });
+
+  const [stepModalState, setStepModalState] = useState<{
+    open: boolean;
+    wsId: string;
+    taskId: string;
+    editingStepId: string | null;
+  }>({ open: false, wsId: '', taskId: '', editingStepId: null });
+
+  const [calSettingsOpen, setCalSettingsOpen] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<{ msg: string; isError: boolean } | null>(null);
+  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
+
+  // Toast
+  const [toast, setToast] = useState<{
+    msg: string;
+    type: 'success' | 'error';
+    visible: boolean;
+  }>({ msg: '', type: 'success', visible: false });
+  const toastTimerRef = useRef<number | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const jsonImportRef = useRef<HTMLInputElement>(null);
+  const latestDataRef = useRef(data);
+  latestDataRef.current = data;
+
+  const clientIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : uid()
+  );
+  const lastKnownRevisionRef = useRef<number>(0);
+  const lastSyncedStrRef = useRef<string>('');
+  const isRemoteUpdateRef = useRef<boolean>(false);
+  const isUndoUpdateRef = useRef<boolean>(false);
+  const hasPendingLocalSyncRef = useRef<boolean>(false);
+  const hasAutoSyncedOnOpenRef = useRef<boolean>(false);
+
+  const prevCommittedRef = useRef<{
+    payload: SyncedWorkspacePayload;
+    wsId?: string;
+    taskId?: string;
+  } | null>(null);
+  const undoStackRef = useRef<
+    {
+      payload: SyncedWorkspacePayload;
+      wsId?: string;
+      taskId?: string;
+      pushedAt: number;
+      onlyBriefs: boolean;
+    }[]
+  >([]);
+  const [canUndo, setCanUndo] = useState(false);
+
+  const showToast = useCallback((msg: string, type: 'success' | 'error' = 'success') => {
+    setToast({ msg, type, visible: true });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((prev) => ({ ...prev, visible: false }));
+    }, 2800);
+  }, []);
+
+  const applyRemoteSnapshot = useCallback(
+    (remoteState: Partial<TrackerData>, revision: number) => {
+      isRemoteUpdateRef.current = true;
+      lastKnownRevisionRef.current = revision;
+      hasPendingLocalSyncRef.current = false;
+      setData((prev) => {
+        const merged = mergeRemoteWithLocalView(remoteState, prev);
+        const synced = extractSyncedPayload(merged);
+        lastSyncedStrRef.current = JSON.stringify(synced);
+        prevCommittedRef.current = {
+          payload: synced,
+          wsId: merged.workstreams[merged.wsIdx]?.id,
+          taskId: merged.workstreams[merged.wsIdx]?.tasks[merged.taskIdx]?.id,
+        };
+        void saveLocalCache(merged);
+        return merged;
+      });
+    },
+    []
+  );
+
+  const pullLatestFromServer = useCallback(async () => {
+    if (hasPendingLocalSyncRef.current) return;
+    try {
+      const res = await fetchServerSyncState(lastKnownRevisionRef.current);
+      if (!res.unchanged && res.state && res.revision > lastKnownRevisionRef.current) {
+        applyRemoteSnapshot(res.state, res.revision);
+      }
+    } catch {
+      // ignore transient offline fetch errors
+    }
+  }, [applyRemoteSnapshot]);
+
+  // Load initial workspace from Express sync server (with local offline fallback)
+  useEffect(() => {
+    let active = true;
+    loadInitialTrackerData().then(({ data: loaded, revision }) => {
+      if (!active) return;
+      isRemoteUpdateRef.current = true;
+      lastKnownRevisionRef.current = revision;
+      const synced = extractSyncedPayload(loaded);
+      lastSyncedStrRef.current = JSON.stringify(synced);
+      prevCommittedRef.current = {
+        payload: synced,
+        wsId: loaded.workstreams[loaded.wsIdx]?.id,
+        taskId: loaded.workstreams[loaded.wsIdx]?.tasks[loaded.taskIdx]?.id,
+      };
+      hasPendingLocalSyncRef.current = false;
+      setData(loaded);
+      setEffectiveDark(applyThemeToDom(loaded.themeCfg));
+      setReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Live cross-device sync via WebSocket + reconnect/focus reconciliation
+  useEffect(() => {
+    if (!ready) return;
+
+    const disposeWs = connectSyncWebSocket({
+      onHello: (rev) => {
+        if (rev > lastKnownRevisionRef.current && !hasPendingLocalSyncRef.current) {
+          void pullLatestFromServer();
+        }
+      },
+      onRemoteState: (msg) => {
+        if (msg.originClientId === clientIdRef.current) {
+          if (msg.revision > lastKnownRevisionRef.current) {
+            lastKnownRevisionRef.current = msg.revision;
+          }
+          return;
+        }
+        if (msg.revision > lastKnownRevisionRef.current) {
+          applyRemoteSnapshot(msg.state, msg.revision);
+        }
+      },
+      onReconnect: () => {
+        if (hasPendingLocalSyncRef.current) {
+          const snapshot = latestDataRef.current;
+          void pushServerSyncState(snapshot, clientIdRef.current)
+            .then((res) => {
+              lastKnownRevisionRef.current = res.revision;
+              lastSyncedStrRef.current = JSON.stringify(extractSyncedPayload(snapshot));
+              hasPendingLocalSyncRef.current = false;
+            })
+            .catch(() => {
+              // keep pending for retry
+            });
+        } else {
+          void pullLatestFromServer();
+        }
+      },
+    });
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        if (hasPendingLocalSyncRef.current) {
+          beaconServerSyncState(latestDataRef.current, clientIdRef.current);
+        }
+      } else if (document.visibilityState === 'visible') {
+        void pullLatestFromServer();
+      }
+    };
+
+    const onFocus = () => {
+      void pullLatestFromServer();
+    };
+
+    const onOnline = () => {
+      if (hasPendingLocalSyncRef.current) {
+        const snapshot = latestDataRef.current;
+        void pushServerSyncState(snapshot, clientIdRef.current)
+          .then((res) => {
+            lastKnownRevisionRef.current = res.revision;
+            lastSyncedStrRef.current = JSON.stringify(extractSyncedPayload(snapshot));
+            hasPendingLocalSyncRef.current = false;
+          })
+          .catch(() => {
+            // retry on next edit
+          });
+      } else {
+        void pullLatestFromServer();
+      }
+    };
+
+    const onPageHide = () => {
+      if (hasPendingLocalSyncRef.current) {
+        beaconServerSyncState(latestDataRef.current, clientIdRef.current);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
+
+    return () => {
+      disposeWs();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+    };
+  }, [ready, applyRemoteSnapshot, pullLatestFromServer]);
+
+  // Apply theme & listen to system theme changes
+  useEffect(() => {
+    setEffectiveDark(applyThemeToDom(data.themeCfg));
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => {
+      if (data.themeCfg.mode === 'system') {
+        setEffectiveDark(applyThemeToDom(data.themeCfg));
+      }
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [data.themeCfg]);
+
+  // Persist device-local view prefs without triggering server sync
+  useEffect(() => {
+    if (!ready) return;
+    saveLocalViewPrefs(data);
+  }, [
+    ready,
+    data.wsIdx,
+    data.taskIdx,
+    data.sidebarOpen,
+    data.archiveOpen,
+    data.remindersOpen,
+    data.taskLayout,
+  ]);
+
+  // Autosave shared workspace state to Express sync server + IndexedDB cache
+  const syncedPayloadStr = useMemo(
+    () => JSON.stringify(extractSyncedPayload(data)),
+    [
+      data.version,
+      data.workstreams,
+      data.icsEvents,
+      data.calMeta,
+      data.icsFeeds,
+      data.meetingBriefs,
+      data.lastAutoSync,
+      data.themeCfg,
+    ]
+  );
+
+  useEffect(() => {
+    if (!ready) return;
+    const currentSnapshot = latestDataRef.current;
+    const currentSynced = extractSyncedPayload(currentSnapshot);
+
+    if (isRemoteUpdateRef.current) {
+      isRemoteUpdateRef.current = false;
+      prevCommittedRef.current = {
+        payload: currentSynced,
+        wsId: currentSnapshot.workstreams[currentSnapshot.wsIdx]?.id,
+        taskId: currentSnapshot.workstreams[currentSnapshot.wsIdx]?.tasks[currentSnapshot.taskIdx]?.id,
+      };
+      return;
+    }
+
+    if (isUndoUpdateRef.current) {
+      isUndoUpdateRef.current = false;
+      prevCommittedRef.current = {
+        payload: currentSynced,
+        wsId: currentSnapshot.workstreams[currentSnapshot.wsIdx]?.id,
+        taskId: currentSnapshot.workstreams[currentSnapshot.wsIdx]?.tasks[currentSnapshot.taskIdx]?.id,
+      };
+    } else if (prevCommittedRef.current) {
+      const prevEntry = prevCommittedRef.current;
+      const p = prevEntry.payload;
+      const onlyBriefs =
+        p.workstreams === currentSynced.workstreams &&
+        p.icsEvents === currentSynced.icsEvents &&
+        p.calMeta === currentSynced.calMeta &&
+        p.icsFeeds === currentSynced.icsFeeds &&
+        p.themeCfg === currentSynced.themeCfg &&
+        p.meetingBriefs !== currentSynced.meetingBriefs;
+      const nowMs = Date.now();
+      const top = undoStackRef.current[undoStackRef.current.length - 1];
+      const coalesceBriefTyping =
+        onlyBriefs && top && top.onlyBriefs && nowMs - top.pushedAt < 1000;
+
+      if (!coalesceBriefTyping) {
+        undoStackRef.current.push({
+          payload: p,
+          wsId: prevEntry.wsId,
+          taskId: prevEntry.taskId,
+          pushedAt: nowMs,
+          onlyBriefs,
+        });
+        if (undoStackRef.current.length > 40) {
+          undoStackRef.current.shift();
+        }
+        setCanUndo(true);
+      } else {
+        top.pushedAt = nowMs;
+      }
+
+      prevCommittedRef.current = {
+        payload: currentSynced,
+        wsId: currentSnapshot.workstreams[currentSnapshot.wsIdx]?.id,
+        taskId: currentSnapshot.workstreams[currentSnapshot.wsIdx]?.tasks[currentSnapshot.taskIdx]?.id,
+      };
+    } else {
+      prevCommittedRef.current = {
+        payload: currentSynced,
+        wsId: currentSnapshot.workstreams[currentSnapshot.wsIdx]?.id,
+        taskId: currentSnapshot.workstreams[currentSnapshot.wsIdx]?.tasks[currentSnapshot.taskIdx]?.id,
+      };
+    }
+
+    if (syncedPayloadStr === lastSyncedStrRef.current) {
+      if (hasPendingLocalSyncRef.current) {
+        hasPendingLocalSyncRef.current = false;
+        void saveLocalCache(currentSnapshot);
+      }
+      return;
+    }
+
+    hasPendingLocalSyncRef.current = true;
+    void saveLocalCache(currentSnapshot);
+
+    const timer = window.setTimeout(() => {
+      const targetStr = syncedPayloadStr;
+      void pushServerSyncState(currentSnapshot, clientIdRef.current)
+        .then((res) => {
+          lastKnownRevisionRef.current = Math.max(lastKnownRevisionRef.current, res.revision);
+          lastSyncedStrRef.current = targetStr;
+          hasPendingLocalSyncRef.current = false;
+        })
+        .catch(() => {
+          // Keeps hasPendingLocalSyncRef true so reconnect/online flushes it
+        });
+    }, 240);
+
+    return () => window.clearTimeout(timer);
+  }, [ready, syncedPayloadStr]);
+
+  const handleUndo = useCallback(() => {
+    const entry = undoStackRef.current.pop();
+    setCanUndo(undoStackRef.current.length > 0);
+    if (!entry) return;
+
+    isUndoUpdateRef.current = true;
+    setData((prev) => {
+      const merged = mergeRemoteWithLocalView(entry.payload, prev);
+      let wsIdx = merged.wsIdx;
+      let taskIdx = merged.taskIdx;
+      if (entry.wsId) {
+        const wi = merged.workstreams.findIndex((w) => w.id === entry.wsId);
+        if (wi >= 0) {
+          wsIdx = wi;
+          if (entry.taskId) {
+            const ti = merged.workstreams[wi].tasks.findIndex((t) => t.id === entry.taskId);
+            if (ti >= 0) taskIdx = ti;
+          }
+        }
+      }
+      return { ...merged, wsIdx, taskIdx };
+    });
+    showToast('Undid last change');
+  }, [showToast]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = (target?.tagName || '').toLowerCase();
+      const inInput =
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        !!target?.isContentEditable;
+      if ((e.key === '/' && !inInput) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !inInput) {
+        if (undoStackRef.current.length > 0) {
+          e.preventDefault();
+          handleUndo();
+        }
+      } else if (e.key === 'Escape' && document.activeElement === searchInputRef.current && filters.query) {
+        setFilters((f) => ({ ...f, query: '' }));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [filters.query, handleUndo]);
+
+  const distinctSources = useMemo(
+    () => Array.from(new Set(data.icsEvents.map((e) => e.source || 'Imported Calendar'))),
+    [data.icsEvents]
+  );
+
+  const { map: calMap } = useMemo(
+    () =>
+      buildCalendarMap({
+        workstreams: data.workstreams,
+        icsEvents: data.icsEvents,
+        calMeta: data.calMeta,
+        accent: data.themeCfg.accent,
+        dark: effectiveDark,
+        calYear,
+        calMonth,
+      }),
+    [
+      data.workstreams,
+      data.icsEvents,
+      data.calMeta,
+      data.themeCfg.accent,
+      effectiveDark,
+      calYear,
+      calMonth,
+    ]
+  );
+
+  const isFiltering = !!(
+    filters.query.trim() ||
+    filters.status !== 'all' ||
+    filters.priority !== 'all' ||
+    filters.due !== 'all'
+  );
+
+  const activeWs = data.workstreams[data.wsIdx] || data.workstreams[0] || null;
+  const activeWorkstreamsList = useMemo(
+    () => data.workstreams.filter((w) => !w.archived),
+    [data.workstreams]
+  );
+
+  // ── Theme Handlers ────────────────────────────────────────────────────────────
+  const handleChangeThemeMode = (mode: ThemeMode) => {
+    setData((prev) => ({ ...prev, themeCfg: { ...prev.themeCfg, mode } }));
+  };
+
+  const handleChangeDarkPreset = (darkPreset: DarkPreset) => {
+    setData((prev) => ({
+      ...prev,
+      themeCfg: {
+        ...prev.themeCfg,
+        darkPreset,
+        mode: prev.themeCfg.mode === 'light' ? 'dark' : prev.themeCfg.mode,
+      },
+    }));
+  };
+
+  const handleChangeAccent = (accent: AccentKey) => {
+    setData((prev) => ({ ...prev, themeCfg: { ...prev.themeCfg, accent } }));
+  };
+
+  // ── Filter Handlers ───────────────────────────────────────────────────────────
+  const handleChangeFilter = <K extends keyof FilterState>(
+    key: K,
+    value: FilterState[K]
+  ) => {
+    setFilters((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const resetFilters = () => {
+    setFilters((prev) => ({
+      ...prev,
+      query: '',
+      status: 'all',
+      priority: 'all',
+      due: 'all',
+      scope: 'all',
+    }));
+  };
+
+  // ── Navigation Handlers ───────────────────────────────────────────────────────
+  const selectWs = (wsId: string) => {
+    const i = data.workstreams.findIndex((w) => w.id === wsId);
+    if (i < 0) return;
+    setData((prev) => ({ ...prev, wsIdx: i, taskIdx: 0 }));
+    setAppTab('tracker');
+    setMobileTab('tasks');
+  };
+
+  const jumpToTask = (wsId: string, taskId: string) => {
+    const i = data.workstreams.findIndex((w) => w.id === wsId);
+    if (i < 0) return;
+    const ti = data.workstreams[i].tasks.findIndex((t) => t.id === taskId);
+    setData((prev) => ({ ...prev, wsIdx: i, taskIdx: ti >= 0 ? ti : 0 }));
+    if (isFiltering) resetFilters();
+    setAppTab('tracker');
+    setMobileTab('tasks');
+  };
+
+  const selectCalDate = (ds: string) => {
+    if (!ds) return;
+    setSelectedDate(ds);
+    const [y, m] = ds.split('-').map(Number);
+    if (y && m) {
+      setCalYear(y);
+      setCalMonth(m - 1);
+    }
+  };
+
+  const openCalendarOnDate = (ds: string) => {
+    resetFilters();
+    selectCalDate(ds);
+    setAppTab('calendar');
+    setMobileTab('calendar');
+  };
+
+  // ── Workstream CRUD ───────────────────────────────────────────────────────────
+  const handleSaveWs = (payload: {
+    name: string;
+    deadline: string;
+    priority: PriorityLevel;
+    progOverride: number | null;
+    remarks: string;
+  }) => {
+    const editingId = wsModalState.editingWs?.id;
+    setData((prev) => {
+      if (editingId) {
+        return {
+          ...prev,
+          workstreams: prev.workstreams.map((w) =>
+            w.id === editingId ? { ...w, ...payload, updatedAt: Date.now() } : w
+          ),
+        };
+      }
+      const nextWs: Workstream = {
+        id: uid(),
+        tasks: [],
+        archived: false,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        ...payload,
+      };
+      const nextList = [...prev.workstreams, nextWs];
+      return {
+        ...prev,
+        workstreams: nextList,
+        wsIdx: nextList.length - 1,
+        taskIdx: 0,
+      };
+    });
+    setWsModalState({ open: false, editingWs: null });
+    showToast(editingId ? 'Workstream updated' : 'Workstream created');
+  };
+
+  const handleDeleteWs = (ws: Workstream) => {
+    setConfirmState({
+      title: 'Delete Workstream',
+      message: `Delete "${ws.name}" and all of its tasks? This cannot be undone.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+      onConfirm: () => {
+        setConfirmState(null);
+        setData((prev) => {
+          const idx = prev.workstreams.findIndex((w) => w.id === ws.id);
+          if (idx < 0) return prev;
+          const next = prev.workstreams.filter((w) => w.id !== ws.id);
+          const nextWsIdx = Math.min(prev.wsIdx, Math.max(0, next.length - 1));
+          const nextWs = next[nextWsIdx];
+          const nextTaskIdx = nextWs
+            ? Math.min(prev.taskIdx, Math.max(0, nextWs.tasks.length - 1))
+            : 0;
+          return {
+            ...prev,
+            workstreams: next,
+            wsIdx: nextWsIdx,
+            taskIdx: nextTaskIdx,
+          };
+        });
+        showToast('Workstream deleted');
+      },
+    });
+  };
+
+  const handleArchiveWs = (wsId: string) => {
+    setData((prev) => {
+      const nextList = prev.workstreams.map((w) =>
+        w.id === wsId ? { ...w, archived: true } : w
+      );
+      let nextWsIdx = prev.wsIdx;
+      let nextTaskIdx = prev.taskIdx;
+      if (prev.workstreams[prev.wsIdx]?.id === wsId) {
+        const nextActive = nextList.findIndex((w) => !w.archived && w.id !== wsId);
+        nextWsIdx = nextActive >= 0 ? nextActive : 0;
+        nextTaskIdx = 0;
+      }
+      return {
+        ...prev,
+        workstreams: nextList,
+        wsIdx: nextWsIdx,
+        taskIdx: nextTaskIdx,
+      };
+    });
+    showToast('Workstream archived');
+  };
+
+  const handleUnarchiveWs = (wsId: string) => {
+    setData((prev) => ({
+      ...prev,
+      workstreams: prev.workstreams.map((w) =>
+        w.id === wsId ? { ...w, archived: false } : w
+      ),
+    }));
+    showToast('Workstream restored');
+  };
+
+  // ── Task & Step CRUD ──────────────────────────────────────────────────────────
+  const openAddTask = (prefillDate = '', allowWsChoice = false) => {
+    if (!data.workstreams.length) {
+      showToast('Create a workstream first', 'error');
+      setWsModalState({ open: true, editingWs: null });
+      return;
+    }
+    const defaultId = activeWs?.id || data.workstreams[0].id;
+    setTaskModalState({
+      open: true,
+      wsId: defaultId,
+      editingTaskId: null,
+      allowWsChoice,
+      prefillDate,
+    });
+  };
+
+  const openEditTask = (wsId: string, taskId: string) => {
+    setTaskModalState({
+      open: true,
+      wsId,
+      editingTaskId: taskId,
+      allowWsChoice: false,
+      prefillDate: '',
+    });
+  };
+
+  const handleSaveTask = (payload: {
+    wsId: string;
+    title: string;
+    due: string;
+    status: TaskStatus;
+    notes: string;
+  }) => {
+    const editingId = taskModalState.editingTaskId;
+    setData((prev) => {
+      const targetWsIdx = prev.workstreams.findIndex((w) => w.id === payload.wsId);
+      if (targetWsIdx < 0) return prev;
+      let newTaskIdx = prev.taskIdx;
+      const nextWs = prev.workstreams.map((w, idx) => {
+        if (idx !== targetWsIdx) return w;
+        if (editingId) {
+          return {
+            ...w,
+            tasks: w.tasks.map((t) =>
+              t.id === editingId
+                ? {
+                    ...t,
+                    title: payload.title,
+                    due: payload.due,
+                    status: payload.status,
+                    notes: payload.notes,
+                    updatedAt: Date.now(),
+                  }
+                : t
+            ),
+          };
+        }
+        const newTask = {
+          id: uid(),
+          title: payload.title,
+          due: payload.due,
+          status: payload.status,
+          notes: payload.notes,
+          steps: [],
+          completedOpen: false,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        const updatedTasks = [...w.tasks, newTask];
+        newTaskIdx = updatedTasks.length - 1;
+        return { ...w, tasks: updatedTasks };
+      });
+      return {
+        ...prev,
+        workstreams: nextWs,
+        wsIdx: editingId ? prev.wsIdx : targetWsIdx,
+        taskIdx: editingId ? prev.taskIdx : newTaskIdx,
+      };
+    });
+    setTaskModalState((s) => ({ ...s, open: false }));
+    showToast(editingId ? 'Task updated' : 'Task added');
+  };
+
+  const handleDeleteTask = (wsId: string, taskId: string) => {
+    const ws = data.workstreams.find((w) => w.id === wsId);
+    const t = ws?.tasks.find((x) => x.id === taskId);
+    if (!t) return;
+    setConfirmState({
+      title: 'Delete Task',
+      message: `Delete "${t.title}"?`,
+      confirmLabel: 'Delete',
+      destructive: true,
+      onConfirm: () => {
+        setConfirmState(null);
+        setData((prev) => {
+          const nextWs = prev.workstreams.map((w) =>
+            w.id === wsId
+              ? { ...w, tasks: w.tasks.filter((x) => x.id !== taskId) }
+              : w
+          );
+          const curWs = nextWs[prev.wsIdx];
+          const nextTaskIdx =
+            curWs && curWs.id === wsId
+              ? Math.min(prev.taskIdx, Math.max(0, curWs.tasks.length - 1))
+              : prev.taskIdx;
+          return { ...prev, workstreams: nextWs, taskIdx: nextTaskIdx };
+        });
+        showToast('Task deleted');
+      },
+    });
+  };
+
+  const handleCycleTaskStatus = (wsId: string, taskId: string) => {
+    const cycle: Record<TaskStatus, TaskStatus> = {
+      'not-started': 'in-progress',
+      'in-progress': 'done',
+      done: 'not-started',
+    };
+    setData((prev) => ({
+      ...prev,
+      workstreams: prev.workstreams.map((w) =>
+        w.id === wsId
+          ? {
+              ...w,
+              tasks: w.tasks.map((t) =>
+                t.id === taskId
+                  ? { ...t, status: cycle[t.status], updatedAt: Date.now() }
+                  : t
+              ),
+            }
+          : w
+      ),
+    }));
+  };
+
+  const handleToggleCompletedSteps = (wsId: string, taskId: string) => {
+    setData((prev) => ({
+      ...prev,
+      workstreams: prev.workstreams.map((w) =>
+        w.id === wsId
+          ? {
+              ...w,
+              tasks: w.tasks.map((t) =>
+                t.id === taskId ? { ...t, completedOpen: !t.completedOpen } : t
+              ),
+            }
+          : w
+      ),
+    }));
+  };
+
+  const handleSaveStep = (payload: {
+    title: string;
+    notes: string;
+    color: StepColor;
+    reminder: boolean;
+    reminderDate: string | null;
+  }) => {
+    const { wsId, taskId, editingStepId } = stepModalState;
+    setData((prev) => ({
+      ...prev,
+      workstreams: prev.workstreams.map((w) =>
+        w.id === wsId
+          ? {
+              ...w,
+              tasks: w.tasks.map((t) => {
+                if (t.id !== taskId) return t;
+                if (editingStepId) {
+                  return {
+                    ...t,
+                    steps: t.steps.map((s) =>
+                      s.id === editingStepId
+                        ? { ...s, ...payload, updatedAt: Date.now() }
+                        : s
+                    ),
+                  };
+                }
+                const newStep: Step = {
+                  id: uid(),
+                  done: false,
+                  current: false,
+                  createdAt: Date.now(),
+                  updatedAt: Date.now(),
+                  ...payload,
+                };
+                return { ...t, steps: [...t.steps, newStep] };
+              }),
+            }
+          : w
+      ),
+    }));
+    setStepModalState((s) => ({ ...s, open: false }));
+  };
+
+  const handleDeleteStep = (wsId: string, taskId: string, stepId: string) => {
+    setData((prev) => ({
+      ...prev,
+      workstreams: prev.workstreams.map((w) =>
+        w.id === wsId
+          ? {
+              ...w,
+              tasks: w.tasks.map((t) =>
+                t.id === taskId
+                  ? { ...t, steps: t.steps.filter((s) => s.id !== stepId) }
+                  : t
+              ),
+            }
+          : w
+      ),
+    }));
+  };
+
+  const handleCycleStep = (wsId: string, taskId: string, stepId: string) => {
+    setData((prev) => ({
+      ...prev,
+      workstreams: prev.workstreams.map((w) =>
+        w.id === wsId
+          ? {
+              ...w,
+              tasks: w.tasks.map((t) =>
+                t.id === taskId
+                  ? {
+                      ...t,
+                      steps: t.steps.map((s) => {
+                        if (s.id !== stepId || s.done) return s;
+                        if (!s.current) return { ...s, current: true, updatedAt: Date.now() };
+                        return { ...s, done: true, current: false, updatedAt: Date.now() };
+                      }),
+                    }
+                  : t
+              ),
+            }
+          : w
+      ),
+    }));
+  };
+
+  const handleUndoStep = (wsId: string, taskId: string, stepId: string) => {
+    setData((prev) => ({
+      ...prev,
+      workstreams: prev.workstreams.map((w) =>
+        w.id === wsId
+          ? {
+              ...w,
+              tasks: w.tasks.map((t) =>
+                t.id === taskId
+                  ? {
+                      ...t,
+                      steps: t.steps.map((s) =>
+                        s.id === stepId
+                          ? { ...s, done: false, current: false, updatedAt: Date.now() }
+                          : s
+                      ),
+                    }
+                  : t
+              ),
+            }
+          : w
+      ),
+    }));
+  };
+
+  const handleDismissReminder = (wsId: string, taskId: string, stepId: string) => {
+    setData((prev) => ({
+      ...prev,
+      workstreams: prev.workstreams.map((w) =>
+        w.id === wsId
+          ? {
+              ...w,
+              tasks: w.tasks.map((t) =>
+                t.id === taskId
+                  ? {
+                      ...t,
+                      steps: t.steps.map((s) =>
+                        s.id === stepId ? { ...s, reminder: false, reminderDate: null } : s
+                      ),
+                    }
+                  : t
+              ),
+            }
+          : w
+      ),
+    }));
+  };
+
+  // ── Drag & Drop + Mobile Reordering ───────────────────────────────────────────
+  const handleWsDragStart = (e: React.DragEvent, wsId: string) => {
+    setDragCtx({ type: 'ws', wsId });
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', wsId);
+  };
+
+  const handleWsDrop = (_e: React.DragEvent, targetWsId: string, before: boolean) => {
+    if (!dragCtx) return;
+    if (dragCtx.type === 'ws' && dragCtx.wsId !== targetWsId) {
+      setData((prev) => {
+        const curSelId = prev.workstreams[prev.wsIdx]?.id;
+        const fromIdx = prev.workstreams.findIndex((w) => w.id === dragCtx.wsId);
+        if (fromIdx < 0) return prev;
+        const list = [...prev.workstreams];
+        const [moved] = list.splice(fromIdx, 1);
+        let toIdx = list.findIndex((w) => w.id === targetWsId);
+        if (toIdx < 0) return prev;
+        if (!before) toIdx++;
+        list.splice(toIdx, 0, moved);
+        const ns = list.findIndex((w) => w.id === curSelId);
+        return { ...prev, workstreams: list, wsIdx: ns >= 0 ? ns : prev.wsIdx };
+      });
+    } else if (dragCtx.type === 'task' && dragCtx.wsId !== targetWsId && dragCtx.taskId) {
+      const targetName =
+        data.workstreams.find((w) => w.id === targetWsId)?.name || 'workstream';
+      setData((prev) => {
+        const srcIdx = prev.workstreams.findIndex((w) => w.id === dragCtx.wsId);
+        const dstIdx = prev.workstreams.findIndex((w) => w.id === targetWsId);
+        if (srcIdx < 0 || dstIdx < 0) return prev;
+        const movedTask = prev.workstreams[srcIdx].tasks.find(
+          (t) => t.id === dragCtx.taskId
+        );
+        if (!movedTask) return prev;
+        const nextWs = prev.workstreams.map((w, idx) => {
+          if (idx === srcIdx) {
+            return { ...w, tasks: w.tasks.filter((t) => t.id !== dragCtx.taskId) };
+          }
+          if (idx === dstIdx) {
+            return { ...w, tasks: [...w.tasks, movedTask] };
+          }
+          return w;
+        });
+        const curWs = nextWs[prev.wsIdx];
+        const nextTaskIdx = curWs
+          ? Math.min(prev.taskIdx, Math.max(0, curWs.tasks.length - 1))
+          : 0;
+        return { ...prev, workstreams: nextWs, taskIdx: nextTaskIdx };
+      });
+      showToast(`Moved task to "${targetName}"`);
+    }
+    setDragCtx(null);
+  };
+
+  const handleTaskDragStart = (e: React.DragEvent, wsId: string, taskId: string) => {
+    setDragCtx({ type: 'task', wsId, taskId });
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', taskId);
+  };
+
+  const handleTaskDrop = (
+    _e: React.DragEvent,
+    wsId: string,
+    targetTaskId: string,
+    before: boolean
+  ) => {
+    if (!dragCtx || dragCtx.type !== 'task' || dragCtx.wsId !== wsId || !dragCtx.taskId) {
+      setDragCtx(null);
+      return;
+    }
+    if (dragCtx.taskId === targetTaskId) {
+      setDragCtx(null);
+      return;
+    }
+    setData((prev) => {
+      const nextWs = prev.workstreams.map((w) => {
+        if (w.id !== wsId) return w;
+        const fromIdx = w.tasks.findIndex((t) => t.id === dragCtx.taskId);
+        if (fromIdx < 0) return w;
+        const tasks = [...w.tasks];
+        const [moved] = tasks.splice(fromIdx, 1);
+        let toIdx = tasks.findIndex((t) => t.id === targetTaskId);
+        if (toIdx < 0) return w;
+        if (!before) toIdx++;
+        tasks.splice(toIdx, 0, moved);
+        return { ...w, tasks };
+      });
+      const curWs = nextWs[prev.wsIdx];
+      const selTaskId = prev.workstreams[prev.wsIdx]?.tasks[prev.taskIdx]?.id;
+      const nextTaskIdx =
+        curWs && selTaskId
+          ? Math.max(0, curWs.tasks.findIndex((t) => t.id === selTaskId))
+          : prev.taskIdx;
+      return { ...prev, workstreams: nextWs, taskIdx: nextTaskIdx };
+    });
+    setDragCtx(null);
+  };
+
+  const handleMoveTaskOrder = (wsId: string, fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) return;
+    setData((prev) => ({
+      ...prev,
+      workstreams: prev.workstreams.map((w) => {
+        if (w.id !== wsId) return w;
+        const tasks = [...w.tasks];
+        const [moved] = tasks.splice(fromIdx, 1);
+        tasks.splice(toIdx, 0, moved);
+        return { ...w, tasks };
+      }),
+    }));
+  };
+
+  const handleStepDragStart = (
+    e: React.DragEvent,
+    wsId: string,
+    taskId: string,
+    stepId: string
+  ) => {
+    e.stopPropagation();
+    setDragCtx({ type: 'step', wsId, taskId, stepId });
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', stepId);
+  };
+
+  const handleStepDrop = (
+    _e: React.DragEvent,
+    wsId: string,
+    taskId: string,
+    targetStepId: string,
+    before: boolean
+  ) => {
+    if (
+      !dragCtx ||
+      dragCtx.type !== 'step' ||
+      dragCtx.taskId !== taskId ||
+      !dragCtx.stepId ||
+      dragCtx.stepId === targetStepId
+    ) {
+      setDragCtx(null);
+      return;
+    }
+    setData((prev) => ({
+      ...prev,
+      workstreams: prev.workstreams.map((w) =>
+        w.id !== wsId
+          ? w
+          : {
+              ...w,
+              tasks: w.tasks.map((t) => {
+                if (t.id !== taskId) return t;
+                const fromIdx = t.steps.findIndex((s) => s.id === dragCtx.stepId);
+                if (fromIdx < 0) return t;
+                const steps = [...t.steps];
+                const [moved] = steps.splice(fromIdx, 1);
+                let toIdx = steps.findIndex((s) => s.id === targetStepId);
+                if (toIdx < 0) return t;
+                if (!before) toIdx++;
+                steps.splice(toIdx, 0, moved);
+                return { ...t, steps };
+              }),
+            }
+      ),
+    }));
+    setDragCtx(null);
+  };
+
+  const handleMoveStepOrder = (
+    wsId: string,
+    taskId: string,
+    fromIdx: number,
+    toIdx: number
+  ) => {
+    if (fromIdx === toIdx) return;
+    setData((prev) => ({
+      ...prev,
+      workstreams: prev.workstreams.map((w) =>
+        w.id !== wsId
+          ? w
+          : {
+              ...w,
+              tasks: w.tasks.map((t) => {
+                if (t.id !== taskId) return t;
+                const steps = [...t.steps];
+                const [moved] = steps.splice(fromIdx, 1);
+                steps.splice(toIdx, 0, moved);
+                return { ...t, steps };
+              }),
+            }
+      ),
+    }));
+  };
+
+  const handleDropTaskOnDate = (dateStr: string) => {
+    if (!dragCtx || dragCtx.type !== 'task' || !dragCtx.taskId) return;
+    const taskTitle =
+      data.workstreams
+        .find((w) => w.id === dragCtx.wsId)
+        ?.tasks.find((t) => t.id === dragCtx.taskId)?.title || '';
+    setData((prev) => ({
+      ...prev,
+      workstreams: prev.workstreams.map((w) =>
+        w.id === dragCtx.wsId
+          ? {
+              ...w,
+              tasks: w.tasks.map((t) =>
+                t.id === dragCtx.taskId ? { ...t, due: dateStr, updatedAt: Date.now() } : t
+              ),
+            }
+          : w
+      ),
+    }));
+    setSelectedDate(dateStr);
+    setDragCtx(null);
+    if (taskTitle) {
+      showToast(`Due date set to ${fmtD(dateStr)} for "${taskTitle}"`);
+    }
+  };
+
+  // ── Meeting Brief Prep ────────────────────────────────────────────────────────
+  const handleOpenPrep = (item: CalendarAgendaItem) => {
+    const existing = data.meetingBriefs[item.prepKey];
+    if (!existing) {
+      const defaultDraft = [
+        '1) Objective / Desired Outcome',
+        '- ',
+        '',
+        '2) Key Talking Points & Updates',
+        '- ',
+      ].join('\n');
+      setData((prev) => ({
+        ...prev,
+        meetingBriefs: {
+          ...prev.meetingBriefs,
+          [item.prepKey]: {
+            text: defaultDraft,
+            updatedAt: Date.now(),
+            title: item.rawTitle || item.title || 'Meeting',
+            dateStr: item.dateStr || selectedDate,
+            timeStr: item.time || (item.kind === 'ics' ? 'All day' : item.sub || ''),
+            calLabel: item.calLabel || 'Calendar',
+          },
+        },
+      }));
+    }
+    setActivePrepEvent(item);
+    selectCalDate(item.dateStr);
+    setAppTab('calendar');
+    setMobileTab('calendar');
+  };
+
+  const handleChangeBriefText = (val: string) => {
+    if (!activePrepEvent) return;
+    const k = activePrepEvent.prepKey;
+    setData((prev) => ({
+      ...prev,
+      meetingBriefs: {
+        ...prev.meetingBriefs,
+        [k]: {
+          title: activePrepEvent.rawTitle || activePrepEvent.title,
+          dateStr: activePrepEvent.dateStr,
+          timeStr:
+            activePrepEvent.time ||
+            (activePrepEvent.kind === 'ics' ? 'All day' : activePrepEvent.sub || ''),
+          calLabel: activePrepEvent.calLabel,
+          text: val,
+          updatedAt: Date.now(),
+        },
+      },
+    }));
+  };
+
+  const handleCopyBrief = () => {
+    if (!activePrepEvent) return;
+    const txt = data.meetingBriefs[activePrepEvent.prepKey]?.text || '';
+    navigator.clipboard
+      ?.writeText(txt)
+      .then(() => showToast('Meeting brief copied to clipboard'))
+      .catch(() => showToast('Copied'));
+  };
+
+  const handleDeleteBrief = () => {
+    if (!activePrepEvent) return;
+    const k = activePrepEvent.prepKey;
+    setData((prev) => {
+      const next = { ...prev.meetingBriefs };
+      delete next[k];
+      return { ...prev, meetingBriefs: next };
+    });
+    setActivePrepEvent(null);
+    showToast('Meeting brief cleared');
+  };
+
+  // ── Calendar Meta, Feeds & .ics Import / Export ───────────────────────────────
+  const handleToggleCalEnabled = (calKey: string) => {
+    setData((prev) => {
+      const existing =
+        prev.calMeta[calKey] ||
+        pickCalMetaDefaults(prev.calMeta, calKey, prev.themeCfg.accent);
+      return {
+        ...prev,
+        calMeta: {
+          ...prev.calMeta,
+          [calKey]: { ...existing, enabled: existing.enabled === false },
+        },
+      };
+    });
+  };
+
+  const handleSetCalColor = (calKey: string, colorKey: string) => {
+    setData((prev) => {
+      const existing =
+        prev.calMeta[calKey] ||
+        pickCalMetaDefaults(prev.calMeta, calKey, prev.themeCfg.accent);
+      return {
+        ...prev,
+        calMeta: {
+          ...prev.calMeta,
+          [calKey]: { ...existing, colorKey },
+        },
+      };
+    });
+  };
+
+  const ingestIcsFiles = async (
+    fileList: FileList | File[],
+    mode: 'events' | 'tasks',
+    targetWsId: string,
+    perFileNames: string[] = [],
+    silentToast = false
+  ): Promise<number> => {
+    const files = Array.from(fileList || []);
+    if (!files.length) return 0;
+
+    const extractedPairs: { text: string; fileName: string; override: string }[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const override = perFileNames[i] || '';
+      try {
+        if (/\.zip$/i.test(file.name)) {
+          const buf = await file.arrayBuffer();
+          const extracted = await extractIcsFromZipBuffer(buf);
+          extracted.forEach((item) =>
+            extractedPairs.push({
+              text: item.text,
+              fileName: item.name,
+              override: files.length === 1 && extracted.length === 1 ? override : '',
+            })
+          );
+        } else {
+          const text = await file.text();
+          extractedPairs.push({ text, fileName: file.name, override });
+        }
+      } catch {
+        if (!silentToast) showToast(`Failed to read ${file.name}`, 'error');
+      }
+    }
+
+    const parsedEntries = extractedPairs
+      .map((pair) => {
+        const cleanFallback = pair.fileName.replace(/\s*\(\d+\)(?=\.(?:ics|zip)$|$)/i, '');
+        const { calName, events: parsed, validCalendar } = parseIcsContent(
+          pair.text,
+          cleanFallback
+        );
+        const finalName = pair.override.trim() || calName;
+        return { pair, parsed, validCalendar, finalName };
+      })
+      .filter(({ parsed, validCalendar }) =>
+        mode === 'tasks' ? parsed.length > 0 : validCalendar || parsed.length > 0
+      );
+
+    const calCount = parsedEntries.length;
+    const totalAdded = parsedEntries.reduce((sum, entry) => sum + entry.parsed.length, 0);
+
+    if (calCount > 0) {
+      setData((prev) => {
+        let nextWs = [...prev.workstreams];
+        let nextEvents = [...prev.icsEvents];
+        const nextMeta = { ...prev.calMeta };
+        let nextWsIdx = prev.wsIdx;
+
+        for (const { pair, parsed, finalName } of parsedEntries) {
+          if (mode === 'tasks') {
+            let wsIndex = nextWs.findIndex((w) => w.id === targetWsId);
+            if (wsIndex < 0 || targetWsId === '__new__') {
+              const created: Workstream = {
+                id: uid(),
+                name: finalName || 'Imported Calendar',
+                deadline: '',
+                priority: 'medium',
+                progOverride: null,
+                remarks: `Imported from ${pair.fileName}`,
+                tasks: [],
+                archived: false,
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+              };
+              nextWs = [...nextWs, created];
+              wsIndex = nextWs.length - 1;
+              nextWsIdx = wsIndex;
+            }
+            const addedTasks = parsed.map((p) => {
+              const noteParts = [
+                p.time ? `Time: ${p.time}` : '',
+                p.location ? `Location: ${p.location}` : '',
+                p.rrule ? `Recurring: ${p.rrule}` : '',
+                p.description || '',
+              ].filter(Boolean);
+              return {
+                id: uid(),
+                title: p.title,
+                due: p.date,
+                status: 'not-started' as TaskStatus,
+                notes: noteParts.join('\n'),
+                steps: [],
+                completedOpen: false,
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+              };
+            });
+            nextWs[wsIndex] = {
+              ...nextWs[wsIndex],
+              tasks: [...nextWs[wsIndex].tasks, ...addedTasks],
+            };
+          } else {
+            const coloredEvents: IcsEvent[] = parsed.map((e) => ({ ...e, source: finalName }));
+            if (!nextMeta[finalName]) {
+              nextMeta[finalName] = pickCalMetaDefaults(
+                nextMeta,
+                finalName,
+                prev.themeCfg.accent
+              );
+            }
+            nextEvents = [
+              ...nextEvents.filter((e) => (e.source || 'Imported Calendar') !== finalName),
+              ...coloredEvents,
+            ];
+          }
+        }
+
+        return {
+          ...prev,
+          workstreams: nextWs,
+          icsEvents: nextEvents,
+          calMeta: nextMeta,
+          wsIdx: nextWsIdx,
+          lastAutoSync: mode === 'events' ? Date.now() : prev.lastAutoSync,
+        };
+      });
+    }
+
+    if (calCount > 0) {
+      setSyncStatus({
+        msg: `Loaded ${calCount} calendar(s) (${totalAdded} series/events).`,
+        isError: false,
+      });
+      if (!silentToast) {
+        showToast(
+          mode === 'tasks'
+            ? `Imported ${totalAdded} item(s) as tasks`
+            : `Loaded ${calCount} calendar(s) (${totalAdded} series/events)`
+        );
+      }
+    } else if (!silentToast) {
+      showToast('No valid .ics calendar found in selected file(s)', 'error');
+    }
+    return calCount;
+  };
+
+  const handleSyncFeeds = async (fromQuickBtn = false, isAutoOpen = false) => {
+    if (isSyncing) return;
+    const currentFeeds = latestDataRef.current?.icsFeeds || data.icsFeeds;
+    const configured = currentFeeds.filter((r) => (r.url || '').trim());
+    if (!configured.length) {
+      if (fromQuickBtn) {
+        showToast('Add a calendar URL in Settings first', 'error');
+        setCalSettingsOpen(true);
+      } else if (!isAutoOpen) {
+        setSyncStatus({
+          msg: 'Enter at least one calendar URL above, then press Sync.',
+          isError: true,
+        });
+      }
+      return;
+    }
+    const activeRows = configured.filter((r) => r.enabled !== false);
+    if (!activeRows.length) {
+      if (!isAutoOpen) {
+        const msg = 'All calendar URLs are currently toggled off in Settings.';
+        setSyncStatus({ msg, isError: true });
+        if (fromQuickBtn) showToast(msg, 'error');
+      }
+      return;
+    }
+
+    setIsSyncing(true);
+    setSyncStatus({
+      msg: `Fetching ${activeRows.length} enabled calendar link(s)…`,
+      isError: false,
+    });
+
+    try {
+      const settled = await Promise.all(
+        activeRows.map(async (row) => {
+          const normUrl = normalizeSubscribedUrl(row.url);
+          const customName = (row.name || row.customName || '').trim();
+          try {
+            const f = await downloadUrlAsIcsFile(normUrl, customName);
+            return { ok: true as const, file: f, name: customName };
+          } catch {
+            return { ok: false as const };
+          }
+        })
+      );
+
+      const files = settled.filter((r) => r.ok).map((r) => r.file);
+      const names = settled.filter((r) => r.ok).map((r) => r.name);
+      const failed = settled.filter((r) => !r.ok).length;
+
+      let loadedCount = 0;
+      if (files.length) {
+        loadedCount = await ingestIcsFiles(files, 'events', '', names, true);
+      }
+
+      if (failed > 0 && loadedCount === 0) {
+        setSyncStatus({
+          msg: 'External calendar link blocked or invalid. Check URL or drop a .ics file below.',
+          isError: true,
+        });
+        if (!isAutoOpen) {
+          if (fromQuickBtn) setCalSettingsOpen(true);
+          showToast('Calendar link failed — check URL in Settings', 'error');
+        }
+      } else if (loadedCount === 0) {
+        setSyncStatus({
+          msg: 'No valid calendar data found in the enabled calendar link(s).',
+          isError: true,
+        });
+        if (!isAutoOpen) {
+          showToast('No valid calendar data found', 'error');
+        }
+      } else if (failed > 0) {
+        setSyncStatus({
+          msg: `Synced ${loadedCount} calendar(s). ${failed} link(s) failed to fetch.`,
+          isError: false,
+        });
+        showToast(`Synced ${loadedCount} calendar(s)`);
+      } else {
+        setSyncStatus({
+          msg: `Synced ${loadedCount} calendar(s) successfully!`,
+          isError: false,
+        });
+        showToast(`Synced ${loadedCount} calendar(s)`);
+      }
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  // Automatically sync calendar when app opens
+  useEffect(() => {
+    if (!ready || hasAutoSyncedOnOpenRef.current) return;
+    const configured = (latestDataRef.current?.icsFeeds || []).filter(
+      (r) => (r.url || '').trim() && r.enabled !== false
+    );
+    if (configured.length > 0) {
+      hasAutoSyncedOnOpenRef.current = true;
+      void handleSyncFeeds(false, true);
+    }
+  }, [ready]);
+
+  const handleExportIcs = (opts: {
+    incWs: boolean;
+    incTasks: boolean;
+    incRems: boolean;
+    hideDone: boolean;
+  }) => {
+    const { content, count } = buildExportIcsContent(data.workstreams, opts);
+    if (!count) {
+      showToast('No dated items match export selection', 'error');
+      return;
+    }
+    const blob = new Blob([content], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `work-tracker-${toDateStr(new Date())}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${count} item(s) to .ics`);
+  };
+
+  // ── Backup Export & Import + Restore Snapshot ────────────────────────────────
+  const handleExportJson = () => {
+    const payload = {
+      version: data.version || 'wt_v14',
+      exportedAt: new Date().toISOString(),
+      workstreams: data.workstreams,
+      icsEvents: data.icsEvents,
+      calMeta: data.calMeta,
+      icsFeeds: data.icsFeeds,
+      meetingBriefs: data.meetingBriefs,
+      themeCfg: data.themeCfg,
+      wsIdx: data.wsIdx,
+      taskIdx: data.taskIdx,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `work-tracker-${toDateStr(new Date())}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Backup exported successfully');
+  };
+
+  const handleImportJsonFile = async (file?: File) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Partial<TrackerData>;
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.workstreams)) {
+        showToast('Invalid Work Tracker backup file', 'error');
+        return;
+      }
+      const wsCount = parsed.workstreams.length;
+      const evCount = Array.isArray(parsed.icsEvents) ? parsed.icsEvents.length : 0;
+      setConfirmState({
+        title: 'Import JSON Backup',
+        message: `Replace the current workspace across connected devices with this backup (${wsCount} workstream${wsCount === 1 ? '' : 's'}, ${evCount} calendar event${evCount === 1 ? '' : 's'})? You can still undo right after importing.`,
+        confirmLabel: 'Import Backup',
+        onConfirm: () => {
+          setConfirmState(null);
+          const cur = latestDataRef.current;
+          const hydrated = hydrateTrackerData({
+            ...parsed,
+            sidebarOpen: cur.sidebarOpen,
+            archiveOpen: cur.archiveOpen,
+            remindersOpen: cur.remindersOpen,
+            taskLayout: cur.taskLayout,
+            lastAutoSync: Date.now(),
+          });
+          setData(hydrated);
+          setActivePrepEvent(null);
+          showToast('Backup imported and synced');
+        },
+      });
+    } catch {
+      showToast('Failed to read JSON backup file', 'error');
+    }
+  };
+
+  const handleResetDefaultData = () => {
+    setConfirmState({
+      title: 'Restore Initial Snapshot',
+      message:
+        'Restore the built-in saved workspace snapshot across your connected devices? Any changes made after initial load will be replaced.',
+      confirmLabel: 'Restore Snapshot',
+      destructive: true,
+      onConfirm: async () => {
+        setConfirmState(null);
+        try {
+          const res = await resetServerSyncState(clientIdRef.current);
+          applyRemoteSnapshot(res.state, res.revision);
+          setActivePrepEvent(null);
+          showToast('Restored initial saved workspace');
+        } catch {
+          showToast('Failed to restore initial workspace', 'error');
+        }
+      },
+    });
+  };
+
+  // Editing modal lookups
+  const editingTask = useMemo(() => {
+    if (!taskModalState.editingTaskId) return null;
+    const ws = data.workstreams.find((w) => w.id === taskModalState.wsId);
+    return ws?.tasks.find((t) => t.id === taskModalState.editingTaskId) || null;
+  }, [data.workstreams, taskModalState.wsId, taskModalState.editingTaskId]);
+
+  const editingStep = useMemo(() => {
+    if (!stepModalState.editingStepId) return null;
+    const ws = data.workstreams.find((w) => w.id === stepModalState.wsId);
+    const t = ws?.tasks.find((x) => x.id === stepModalState.taskId);
+    return t?.steps.find((s) => s.id === stepModalState.editingStepId) || null;
+  }, [
+    data.workstreams,
+    stepModalState.wsId,
+    stepModalState.taskId,
+    stepModalState.editingStepId,
+  ]);
+
+  // ── Shared Calendar Month Navigation ──────────────────────────────────────────
+  const prevCalMonth = () => {
+    if (calMonth === 0) {
+      setCalMonth(11);
+      setCalYear((y) => y - 1);
+    } else {
+      setCalMonth((m) => m - 1);
+    }
+  };
+  const nextCalMonth = () => {
+    if (calMonth === 11) {
+      setCalMonth(0);
+      setCalYear((y) => y + 1);
+    } else {
+      setCalMonth((m) => m + 1);
+    }
+  };
+  const jumpToday = () => {
+    const t = new Date();
+    setCalYear(t.getFullYear());
+    setCalMonth(t.getMonth());
+    setSelectedDate(toDateStr(t));
+  };
+
+  // ── Feed Row Handlers ─────────────────────────────────────────────────────────
+  const handleAddFeedRow = () => {
+    setData((prev) => ({
+      ...prev,
+      icsFeeds: [...prev.icsFeeds, { id: uid(), name: '', url: '', enabled: true }],
+    }));
+  };
+
+  const handleUpdateFeedRow = (id: string, patch: Partial<IcsFeed>) => {
+    setData((prev) => {
+      const exists = prev.icsFeeds.some((f) => f.id === id);
+      if (!exists) {
+        return {
+          ...prev,
+          icsFeeds: [...prev.icsFeeds, { id, name: '', url: '', enabled: true, ...patch }],
+        };
+      }
+      return {
+        ...prev,
+        icsFeeds: prev.icsFeeds.map((f) => (f.id === id ? { ...f, ...patch } : f)),
+      };
+    });
+  };
+
+  const handleRemoveFeedRow = (id: string) => {
+    setData((prev) => {
+      const next = prev.icsFeeds.filter((f) => f.id !== id);
+      return {
+        ...prev,
+        icsFeeds: next.length ? next : [{ id: uid(), name: '', url: '', enabled: true }],
+      };
+    });
+  };
+
+  const handleToggleFeedRow = (id: string) => {
+    setData((prev) => {
+      const row = prev.icsFeeds.find((f) => f.id === id);
+      if (!row) return prev;
+      const nextEnabled = row.enabled === false;
+      const linkedCal = row.syncedSource || (row.name || row.customName || '').trim();
+      const nextMeta = { ...prev.calMeta };
+      if (linkedCal && (nextMeta[linkedCal] || distinctSources.includes(linkedCal))) {
+        const cur =
+          nextMeta[linkedCal] ||
+          pickCalMetaDefaults(nextMeta, linkedCal, prev.themeCfg.accent);
+        nextMeta[linkedCal] = { ...cur, enabled: nextEnabled };
+      }
+      return {
+        ...prev,
+        icsFeeds: prev.icsFeeds.map((f) =>
+          f.id === id ? { ...f, enabled: nextEnabled } : f
+        ),
+        calMeta: nextMeta,
+      };
+    });
+  };
+
+  const handleRemoveIcsSource = (src: string) => {
+    setData((prev) => {
+      const nextMeta = { ...prev.calMeta };
+      delete nextMeta[src];
+      return {
+        ...prev,
+        icsEvents: prev.icsEvents.filter(
+          (e) => (e.source || 'Imported Calendar') !== src
+        ),
+        calMeta: nextMeta,
+      };
+    });
+  };
+
+  const handleClearAllIcs = () => {
+    setData((prev) => {
+      const nextMeta = { ...prev.calMeta };
+      distinctSources.forEach((s) => delete nextMeta[s]);
+      return { ...prev, icsEvents: [], calMeta: nextMeta };
+    });
+    showToast('Cleared imported calendars');
+  };
+
+  // Render Task Tracker view (used on Desktop Tracker & Mobile Tasks tab)
+  const renderTrackerWorkspace = (isMobile: boolean) => (
+    <div className="flex flex-col gap-3.5">
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
+        <span className="inline-flex items-center gap-1.5">
+          <Layers className="w-4 h-4 text-[var(--muted)] shrink-0" aria-hidden="true" />
+          <span className="font-display text-[13px] font-extrabold uppercase tracking-[0.06em] text-[var(--text)]">
+            Workstreams
+          </span>
+          <span className="font-mono-num text-[12px] text-[var(--muted)]">
+            ({activeWorkstreamsList.length})
+          </span>
+        </span>
+        <button
+          type="button"
+          onClick={() => setWsModalState({ open: true, editingWs: null })}
+          title="Add Workstream"
+          aria-label="Add Workstream"
+          className="w-7 h-7 rounded-lg text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+        >
+          <Plus className="w-4 h-4" />
+        </button>
+      </div>
+
+      {!activeWs ? (
+        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-8 text-center shadow-[var(--sh)]">
+          <p className="text-sm text-[var(--muted)] mb-3">
+            No workstreams yet. Add your first workstream to start tracking your workload.
+          </p>
+          <button
+            type="button"
+            onClick={() => setWsModalState({ open: true, editingWs: null })}
+            className="px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold cursor-pointer"
+          >
+            + Add First Workstream
+          </button>
+        </div>
+      ) : (
+        <>
+          <WorkstreamCard
+            ws={activeWs}
+            workstreams={data.workstreams}
+            onSelectWs={selectWs}
+            onEdit={() => setWsModalState({ open: true, editingWs: activeWs })}
+            onDelete={() => handleDeleteWs(activeWs)}
+            onArchive={() => handleArchiveWs(activeWs.id)}
+            onUnarchive={() => handleUnarchiveWs(activeWs.id)}
+            onSelectDate={openCalendarOnDate}
+            onFocusTaskClick={(taskId) => {
+              const ti = activeWs.tasks.findIndex((t) => t.id === taskId);
+              if (ti >= 0) setData((prev) => ({ ...prev, taskIdx: ti }));
+            }}
+          />
+
+          <TaskSection
+            ws={activeWs}
+            taskIdx={data.taskIdx}
+            taskLayout={data.taskLayout}
+            allowStacked={!isMobile}
+            onSetTaskLayout={(mode: TaskLayout) =>
+              setData((prev) => ({ ...prev, taskLayout: mode }))
+            }
+            onSelectTaskIdx={(idx) => setData((prev) => ({ ...prev, taskIdx: idx }))}
+            onAddTask={() => openAddTask()}
+            onEditTask={openEditTask}
+            onDeleteTask={handleDeleteTask}
+            onCycleTaskStatus={handleCycleTaskStatus}
+            onToggleCompletedSteps={handleToggleCompletedSteps}
+            onAddStep={(wsId, taskId) =>
+              setStepModalState({ open: true, wsId, taskId, editingStepId: null })
+            }
+            onEditStep={(wsId, taskId, stepId) =>
+              setStepModalState({ open: true, wsId, taskId, editingStepId: stepId })
+            }
+            onDeleteStep={handleDeleteStep}
+            onCycleStep={handleCycleStep}
+            onUndoStep={handleUndoStep}
+            onMoveTaskOrder={handleMoveTaskOrder}
+            onMoveStepOrder={handleMoveStepOrder}
+            onSelectDate={openCalendarOnDate}
+            dragCtx={dragCtx}
+            onTaskDragStart={handleTaskDragStart}
+            onTaskDrop={handleTaskDrop}
+            onStepDragStart={handleStepDragStart}
+            onStepDrop={handleStepDrop}
+            onDragEnd={() => setDragCtx(null)}
+          />
+        </>
+      )}
+    </div>
+  );
+
+  const calendarNode = (
+    <CalendarTab
+      calYear={calYear}
+      calMonth={calMonth}
+      selectedDate={selectedDate}
+      calMap={calMap}
+      calMeta={data.calMeta}
+      distinctSources={distinctSources}
+      accent={data.themeCfg.accent}
+      effectiveDark={effectiveDark}
+      meetingBriefs={data.meetingBriefs}
+      activePrepEvent={activePrepEvent}
+      isSyncing={isSyncing}
+      dragCtx={dragCtx}
+      onPrevMonth={prevCalMonth}
+      onNextMonth={nextCalMonth}
+      onJumpToday={jumpToday}
+      onSelectDate={selectCalDate}
+      onToggleCalEnabled={handleToggleCalEnabled}
+      onSyncCalendars={() => handleSyncFeeds(true)}
+      onOpenCalSettings={() => {
+        setSyncStatus(null);
+        setCalSettingsOpen(true);
+      }}
+      onAddTaskForDate={(ds) => openAddTask(ds, true)}
+      onDropTaskOnDate={handleDropTaskOnDate}
+      onTaskDragStart={handleTaskDragStart}
+      onDragEnd={() => setDragCtx(null)}
+      onSelectWs={selectWs}
+      onJumpToTask={jumpToTask}
+      onOpenPrep={handleOpenPrep}
+      onChangeBriefText={handleChangeBriefText}
+      onCopyBrief={handleCopyBrief}
+      onDeleteBrief={handleDeleteBrief}
+      onCloseBrief={() => setActivePrepEvent(null)}
+    />
+  );
+
+  if (!ready) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] text-[var(--muted)] text-sm">
+        Loading Personal Dashboard…
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen lg:h-screen flex flex-col bg-[var(--bg)] text-[var(--text)] lg:overflow-hidden">
+      <TopHeader
+        appTab={appTab}
+        onSetAppTab={(t) => {
+          setAppTab(t);
+          if (t === 'calendar') setMobileTab('calendar');
+          else if (mobileTab === 'calendar') setMobileTab('tasks');
+        }}
+        sidebarOpen={data.sidebarOpen}
+        onToggleSidebar={() =>
+          setData((prev) => ({ ...prev, sidebarOpen: !prev.sidebarOpen }))
+        }
+        filters={filters}
+        onChangeFilter={handleChangeFilter}
+        onClearSearch={() => setFilters((f) => ({ ...f, query: '' }))}
+        onToggleFilterBar={() =>
+          setFilters((f) => ({ ...f, barOpen: !f.barOpen }))
+        }
+        themeCfg={data.themeCfg}
+        canUndo={canUndo}
+        onUndo={handleUndo}
+        onChangeThemeMode={handleChangeThemeMode}
+        onChangeDarkPreset={handleChangeDarkPreset}
+        onChangeAccent={handleChangeAccent}
+        onExportJson={handleExportJson}
+        onImportJson={() => jsonImportRef.current?.click()}
+        onResetDefaultData={handleResetDefaultData}
+        searchInputRef={searchInputRef}
+      />
+
+      <FilterBar
+        filters={filters}
+        onChangeFilter={handleChangeFilter}
+        onReset={resetFilters}
+      />
+
+      {/* Main Workspace */}
+      <div className="flex-1 flex min-h-0 lg:overflow-hidden">
+        {/* Desktop Left Sidebar */}
+        <LeftSidebar
+          open={data.sidebarOpen && appTab !== 'calendar'}
+          workstreams={data.workstreams}
+          activeWsIdx={data.wsIdx}
+          remindersOpen={data.remindersOpen}
+          archiveOpen={data.archiveOpen}
+          onToggleReminders={() =>
+            setData((prev) => ({ ...prev, remindersOpen: !prev.remindersOpen }))
+          }
+          onToggleArchive={() =>
+            setData((prev) => ({ ...prev, archiveOpen: !prev.archiveOpen }))
+          }
+          onSelectWs={selectWs}
+          onAddWs={() => setWsModalState({ open: true, editingWs: null })}
+          onUnarchiveWs={handleUnarchiveWs}
+          onJumpToTask={jumpToTask}
+          onDismissReminder={handleDismissReminder}
+          dragCtx={dragCtx}
+          onWsDragStart={handleWsDragStart}
+          onWsDrop={handleWsDrop}
+          onDragEnd={() => setDragCtx(null)}
+        />
+
+        {/* Center Main Area */}
+        <main className="flex-1 min-w-0 overflow-y-auto pb-20 lg:pb-10">
+          {/* Desktop Views */}
+          <div
+            className={`hidden lg:block mx-auto px-6 pt-5 ${
+              appTab === 'calendar' && !isFiltering ? 'max-w-[1320px]' : 'max-w-[780px]'
+            }`}
+          >
+            {isFiltering ? (
+              <SearchResults
+                workstreams={data.workstreams}
+                activeWsIdx={data.wsIdx}
+                icsEvents={data.icsEvents}
+                calMeta={data.calMeta}
+                accent={data.themeCfg.accent}
+                effectiveDark={effectiveDark}
+                filters={filters}
+                onResetFilters={resetFilters}
+                onCycleTaskStatus={handleCycleTaskStatus}
+                onJumpToTask={jumpToTask}
+                onOpenCalendarDate={openCalendarOnDate}
+              />
+            ) : appTab === 'calendar' ? (
+              calendarNode
+            ) : (
+              renderTrackerWorkspace(false)
+            )}
+          </div>
+
+          {/* Mobile Views */}
+          <div className="lg:hidden px-3.5 pt-3.5 max-w-2xl mx-auto">
+            {isFiltering ? (
+              <SearchResults
+                workstreams={data.workstreams}
+                activeWsIdx={data.wsIdx}
+                icsEvents={data.icsEvents}
+                calMeta={data.calMeta}
+                accent={data.themeCfg.accent}
+                effectiveDark={effectiveDark}
+                filters={filters}
+                onResetFilters={resetFilters}
+                onCycleTaskStatus={handleCycleTaskStatus}
+                onJumpToTask={jumpToTask}
+                onOpenCalendarDate={openCalendarOnDate}
+              />
+            ) : mobileTab === 'calendar' ? (
+              calendarNode
+            ) : (
+              renderTrackerWorkspace(true)
+            )}
+          </div>
+        </main>
+
+        {/* Desktop Right Sidebar */}
+        <RightSidebar
+          visible={appTab === 'tracker'}
+          calYear={calYear}
+          calMonth={calMonth}
+          selectedDate={selectedDate}
+          calMap={calMap}
+          calMeta={data.calMeta}
+          distinctSources={distinctSources}
+          accent={data.themeCfg.accent}
+          effectiveDark={effectiveDark}
+          meetingBriefs={data.meetingBriefs}
+          isSyncing={isSyncing}
+          dragCtx={dragCtx}
+          onPrevMonth={prevCalMonth}
+          onNextMonth={nextCalMonth}
+          onJumpToday={jumpToday}
+          onSelectDate={selectCalDate}
+          onOpenCalendarTab={() => setAppTab('calendar')}
+          onSyncCalendars={() => handleSyncFeeds(true)}
+          onOpenCalSettings={() => {
+            setSyncStatus(null);
+            setCalSettingsOpen(true);
+          }}
+          onAddTaskForDate={(ds) => openAddTask(ds, true)}
+          onDropTaskOnDate={handleDropTaskOnDate}
+          onSelectWs={selectWs}
+          onJumpToTask={jumpToTask}
+          onOpenPrep={handleOpenPrep}
+        />
+      </div>
+
+      {/* Mobile Bottom Navigation */}
+      <MobileNav
+        activeTab={mobileTab}
+        onChangeTab={(t) => {
+          setMobileTab(t);
+          setAppTab(t === 'calendar' ? 'calendar' : 'tracker');
+        }}
+      />
+
+      {/* Modals */}
+      <WorkstreamModal
+        open={wsModalState.open}
+        editingWs={wsModalState.editingWs}
+        onClose={() => setWsModalState({ open: false, editingWs: null })}
+        onSave={handleSaveWs}
+      />
+
+      <TaskModal
+        open={taskModalState.open}
+        editingTask={editingTask}
+        workstreams={data.workstreams}
+        defaultWsId={taskModalState.wsId}
+        allowWsChoice={taskModalState.allowWsChoice}
+        prefillDate={taskModalState.prefillDate}
+        onClose={() => setTaskModalState((s) => ({ ...s, open: false }))}
+        onSave={handleSaveTask}
+      />
+
+      <StepModal
+        open={stepModalState.open}
+        editingStep={editingStep}
+        onClose={() => setStepModalState((s) => ({ ...s, open: false }))}
+        onSave={handleSaveStep}
+      />
+
+      <CalendarSettingsModal
+        open={calSettingsOpen}
+        onClose={() => setCalSettingsOpen(false)}
+        icsFeeds={
+          data.icsFeeds.length
+            ? data.icsFeeds
+            : [{ id: 'default-row', name: '', url: '', enabled: true }]
+        }
+        icsEvents={data.icsEvents}
+        calMeta={data.calMeta}
+        workstreams={data.workstreams}
+        accent={data.themeCfg.accent}
+        effectiveDark={effectiveDark}
+        isSyncing={isSyncing}
+        syncStatus={syncStatus}
+        onAddFeedRow={handleAddFeedRow}
+        onUpdateFeedRow={handleUpdateFeedRow}
+        onRemoveFeedRow={handleRemoveFeedRow}
+        onToggleFeedRow={handleToggleFeedRow}
+        onSyncFeeds={() => handleSyncFeeds(false)}
+        onToggleCalEnabled={handleToggleCalEnabled}
+        onSetCalColor={handleSetCalColor}
+        onRemoveIcsSource={handleRemoveIcsSource}
+        onClearAllIcs={handleClearAllIcs}
+        onUploadIcsFiles={(files, mode, targetWsId) => {
+          ingestIcsFiles(files, mode, targetWsId).then((cnt) => {
+            if (mode === 'tasks' && cnt > 0) setCalSettingsOpen(false);
+          });
+        }}
+        onExportIcs={handleExportIcs}
+      />
+
+      <ConfirmDialog
+        open={!!confirmState}
+        title={confirmState?.title || ''}
+        message={confirmState?.message || ''}
+        confirmLabel={confirmState?.confirmLabel}
+        destructive={confirmState?.destructive}
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => setConfirmState(null)}
+      />
+
+      {/* Toast */}
+      <div
+        role="status"
+        aria-live="polite"
+        className={`fixed bottom-[72px] lg:bottom-6 left-1/2 -translate-x-1/2 bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] border-l-4 ${
+          toast.type === 'error' ? 'border-l-[var(--crit)]' : 'border-l-[var(--done)]'
+        } text-xs font-medium px-4 py-2.5 rounded-lg shadow-[var(--sh-lg)] z-[999] whitespace-nowrap transition-all duration-200 pointer-events-none ${
+          toast.visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
+        }`}
+      >
+        {toast.msg}
+      </div>
+      <input
+        ref={jsonImportRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          void handleImportJsonFile(file);
+          e.target.value = '';
+        }}
+      />
+    </div>
+  );
+}
