@@ -1,0 +1,281 @@
+{
+  "entities": {
+    "WorkspaceMeta": {
+      "title": "WorkspaceMeta",
+      "description": "Per-user workspace settings, calendar metadata, feed subscriptions, and theme preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated owner UID."
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Workspace schema version identifier."
+        },
+        "calMeta": {
+          "type": "object",
+          "description": "Map of calendar keys to colorKey and enabled flags (max 60 keys)."
+        },
+        "icsFeeds": {
+          "type": "array",
+          "description": "Subscribed ICS calendar feed configurations (max 50 items)."
+        },
+        "themeCfg": {
+          "type": "object",
+          "description": "Theme mode, dark preset, and accent configuration."
+        },
+        "lastAutoSync": {
+          "type": "number",
+          "description": "Unix epoch millisecond timestamp of last calendar sync, or null."
+        },
+        "seedInitialized": {
+          "type": "boolean",
+          "description": "Guard flag recording that initial workspace setup has completed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "version",
+        "calMeta",
+        "icsFeeds",
+        "themeCfg",
+        "seedInitialized",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Workstream": {
+      "title": "Workstream",
+      "description": "A single tracked workstream containing its nested tasks and step checklists.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated owner UID."
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Workstream identifier matching document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Workstream display name."
+        },
+        "deadline": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Optional ISO date deadline (YYYY-MM-DD) or empty string."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["critical", "high", "medium", "low"],
+          "description": "Workstream priority level."
+        },
+        "progOverride": {
+          "type": "number",
+          "description": "Manual progress override (0-100) or null."
+        },
+        "remarks": {
+          "type": "string",
+          "maxLength": 10000,
+          "description": "Workstream notes or remarks."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether the workstream is archived."
+        },
+        "order": {
+          "type": "number",
+          "description": "Zero-based display ordering index."
+        },
+        "tasks": {
+          "type": "array",
+          "description": "Ordered list of tasks and their nested steps (max 200 tasks)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "name",
+        "deadline",
+        "priority",
+        "remarks",
+        "archived",
+        "order",
+        "tasks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MeetingBrief": {
+      "title": "MeetingBrief",
+      "description": "Preparation notes for a specific calendar agenda item or meeting occurrence.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated owner UID."
+        },
+        "prepKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Original calendar item prepKey."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Meeting title."
+        },
+        "dateStr": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Meeting date string."
+        },
+        "timeStr": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Meeting time display string."
+        },
+        "calLabel": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Calendar source label."
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 50000,
+          "description": "Meeting brief text content."
+        },
+        "clientUpdatedAt": {
+          "type": "number",
+          "description": "Client edit timestamp in epoch ms."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "prepKey",
+        "title",
+        "dateStr",
+        "timeStr",
+        "calLabel",
+        "text",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IcsEventChunk": {
+      "title": "IcsEventChunk",
+      "description": "Chunked array of parsed ICS calendar events sized safely below Firestore 1MB document limits.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated owner UID."
+        },
+        "chunkIndex": {
+          "type": "number",
+          "description": "Zero-based chunk index."
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Calendar source label for this chunk."
+        },
+        "events": {
+          "type": "array",
+          "description": "Bounded list of ICS event objects (max 500 events per chunk)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "chunkIndex",
+        "source",
+        "events",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/workspaces/{workspaceId}": {
+      "schema": {
+        "$ref": "#/entities/WorkspaceMeta"
+      },
+      "description": "Private workspace metadata and settings owned by userId."
+    },
+    "/users/{userId}/workstreams/{workstreamId}": {
+      "schema": {
+        "$ref": "#/entities/Workstream"
+      },
+      "description": "Private workstream documents (with nested tasks/steps) owned by userId."
+    },
+    "/users/{userId}/meetingBriefs/{briefId}": {
+      "schema": {
+        "$ref": "#/entities/MeetingBrief"
+      },
+      "description": "Private meeting brief preparation documents owned by userId."
+    },
+    "/users/{userId}/icsChunks/{chunkId}": {
+      "schema": {
+        "$ref": "#/entities/IcsEventChunk"
+      },
+      "description": "Chunked imported calendar events owned by userId."
+    }
+  }
+}

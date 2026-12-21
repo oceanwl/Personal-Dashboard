@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Plus } from 'lucide-react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { SignInScreen, WorkspaceSetupScreen } from './components/AuthGate';
 import { CalendarSettingsModal } from './components/CalendarSettingsModal';
 import { CalendarTab } from './components/CalendarTab';
 import { ConfirmDialog } from './components/ConfirmDialog';
@@ -16,20 +18,25 @@ import { TopHeader } from './components/TopHeader';
 import { WorkstreamCard } from './components/WorkstreamCard';
 import { WorkstreamModal } from './components/WorkstreamModal';
 import {
-  beaconServerSyncState,
-  connectSyncWebSocket,
+  createSyncBaseline,
+  initializeCloudWorkspace,
+  loadExistingSeedOrLocalData,
+  subscribeCloudWorkspace,
+  syncWorkspaceDiffToCloud,
+  type CloudSyncBaseline,
+  type CloudWorkspaceSnapshot,
+} from './services/cloudSync';
+import { auth, signInWithGoogle, signOutUser } from './services/firebase';
+import {
   EMPTY_TRACKER_DATA,
   extractSyncedPayload,
   fetchBundledSeedData,
-  fetchServerSyncState,
   hydrateTrackerData,
-  loadInitialTrackerData,
+  loadLocalViewPrefs,
   loadThemePrefsSync,
   mergeRemoteWithLocalView,
-  pushServerSyncState,
-  resetServerSyncState,
-  saveLocalCache,
   saveLocalViewPrefs,
+  saveThemePrefsSync,
   type SyncedWorkspacePayload,
 } from './services/storage';
 import type {
@@ -71,6 +78,14 @@ interface ConfirmState {
 }
 
 export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [setupBusy, setSetupBusy] = useState(false);
+  const [setupError, setSetupError] = useState<string | null>(null);
+
   const [data, setData] = useState<TrackerData>(() => ({
     ...EMPTY_TRACKER_DATA,
     themeCfg: loadThemePrefsSync(),
@@ -145,18 +160,16 @@ export default function App() {
   const latestDataRef = useRef(data);
   latestDataRef.current = data;
 
-  const clientIdRef = useRef<string>(
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : uid()
-  );
-  const lastKnownRevisionRef = useRef<number>(0);
   const lastSyncedStrRef = useRef<string>('');
   const isRemoteUpdateRef = useRef<boolean>(false);
   const isUndoUpdateRef = useRef<boolean>(false);
   const hasPendingLocalSyncRef = useRef<boolean>(false);
-  const hasSyncBackendRef = useRef<boolean>(false);
+  const isCloudWritingRef = useRef<boolean>(false);
+  const cloudBaselineRef = useRef<CloudSyncBaseline | null>(null);
+  const syncTimerRef = useRef<number | null>(null);
   const hasAutoSyncedOnOpenRef = useRef<boolean>(false);
+  const latestUidRef = useRef<string | null>(null);
+  latestUidRef.current = user?.uid ?? null;
 
   const prevCommittedRef = useRef<{
     payload: SyncedWorkspacePayload;
@@ -182,155 +195,226 @@ export default function App() {
     }, 2800);
   }, []);
 
-  const applyRemoteSnapshot = useCallback(
-    (remoteState: Partial<TrackerData>, revision: number) => {
+  const applyCloudSnapshot = useCallback(
+    (remoteState: Partial<TrackerData>, isInitial = false) => {
       isRemoteUpdateRef.current = true;
-      lastKnownRevisionRef.current = revision;
-      hasPendingLocalSyncRef.current = false;
       setData((prev) => {
-        const merged = mergeRemoteWithLocalView(remoteState, prev);
+        const merged = mergeRemoteWithLocalView(remoteState, prev, isInitial);
         const synced = extractSyncedPayload(merged);
         lastSyncedStrRef.current = JSON.stringify(synced);
+        cloudBaselineRef.current = createSyncBaseline(merged);
+        saveThemePrefsSync(merged.themeCfg);
         prevCommittedRef.current = {
           payload: synced,
           wsId: merged.workstreams[merged.wsIdx]?.id,
           taskId: merged.workstreams[merged.wsIdx]?.tasks[merged.taskIdx]?.id,
         };
-        void saveLocalCache(merged);
         return merged;
       });
     },
     []
   );
 
-  const pullLatestFromServer = useCallback(async () => {
-    if (!hasSyncBackendRef.current || hasPendingLocalSyncRef.current) return;
-    try {
-      const res = await fetchServerSyncState(lastKnownRevisionRef.current);
-      if (!res.unchanged && res.state && res.revision > lastKnownRevisionRef.current) {
-        applyRemoteSnapshot(res.state, res.revision);
-      }
-    } catch {
-      // ignore transient offline fetch errors
+  const flushCloudSync = useCallback(async () => {
+    const uid = latestUidRef.current;
+    const baseline = cloudBaselineRef.current;
+    if (!uid || !baseline || !hasPendingLocalSyncRef.current || isCloudWritingRef.current) {
+      return;
     }
-  }, [applyRemoteSnapshot]);
-
-  // Load initial workspace from Express sync server (with local offline fallback)
-  useEffect(() => {
-    let active = true;
-    loadInitialTrackerData().then(({ data: loaded, revision, hasSyncBackend }) => {
-      if (!active) return;
-      hasSyncBackendRef.current = hasSyncBackend;
-      isRemoteUpdateRef.current = true;
-      lastKnownRevisionRef.current = revision;
-      const synced = extractSyncedPayload(loaded);
-      lastSyncedStrRef.current = JSON.stringify(synced);
-      prevCommittedRef.current = {
-        payload: synced,
-        wsId: loaded.workstreams[loaded.wsIdx]?.id,
-        taskId: loaded.workstreams[loaded.wsIdx]?.tasks[loaded.taskIdx]?.id,
-      };
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    const snapshot = latestDataRef.current;
+    const targetStr = JSON.stringify(extractSyncedPayload(snapshot));
+    if (targetStr === lastSyncedStrRef.current) {
       hasPendingLocalSyncRef.current = false;
-      setData(loaded);
-      setEffectiveDark(applyThemeToDom(loaded.themeCfg));
-      setReady(true);
+      return;
+    }
+    isCloudWritingRef.current = true;
+    let shouldRetry = false;
+    try {
+      const nextBaseline = await syncWorkspaceDiffToCloud(uid, baseline, snapshot);
+      cloudBaselineRef.current = nextBaseline;
+      lastSyncedStrRef.current = targetStr;
+      shouldRetry =
+        JSON.stringify(extractSyncedPayload(latestDataRef.current)) !== targetStr;
+      hasPendingLocalSyncRef.current = shouldRetry;
+    } catch {
+      showToast('Failed to save changes to cloud — will retry', 'error');
+    } finally {
+      isCloudWritingRef.current = false;
+      if (shouldRetry && latestUidRef.current && !syncTimerRef.current) {
+        syncTimerRef.current = window.setTimeout(() => {
+          syncTimerRef.current = null;
+          void flushCloudSync();
+        }, 1000);
+      }
+    }
+  }, [showToast]);
+
+  // Auth state readiness gate
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      setAuthError(null);
+      if (!nextUser) {
+        setReady(false);
+        setNeedsSetup(false);
+        cloudBaselineRef.current = null;
+        hasPendingLocalSyncRef.current = false;
+        isCloudWritingRef.current = false;
+        lastSyncedStrRef.current = '';
+        undoStackRef.current = [];
+        setCanUndo(false);
+        hasAutoSyncedOnOpenRef.current = false;
+      }
     });
-    return () => {
-      active = false;
-    };
+    return () => unsubscribe();
   }, []);
 
-  // Live cross-device sync via WebSocket + reconnect/focus reconciliation
+  // Real-time Firestore workspace listener (gated on authenticated user)
+  const userUid = user?.uid ?? null;
   useEffect(() => {
-    if (!ready || !hasSyncBackendRef.current) return;
+    if (!authReady || !userUid) return;
+    let firstEmit = true;
 
-    const disposeWs = connectSyncWebSocket({
-      onHello: (rev) => {
-        if (rev > lastKnownRevisionRef.current && !hasPendingLocalSyncRef.current) {
-          void pullLatestFromServer();
-        }
-      },
-      onRemoteState: (msg) => {
-        if (msg.originClientId === clientIdRef.current) {
-          if (msg.revision > lastKnownRevisionRef.current) {
-            lastKnownRevisionRef.current = msg.revision;
-          }
+    const unsubscribe = subscribeCloudWorkspace(userUid, {
+      onSnapshot: (cloudState: CloudWorkspaceSnapshot) => {
+        if (!cloudState.metaExists) {
+          setNeedsSetup(true);
+          setReady(true);
+          firstEmit = false;
           return;
         }
-        if (msg.revision > lastKnownRevisionRef.current) {
-          applyRemoteSnapshot(msg.state, msg.revision);
+        setNeedsSetup(false);
+        if (!firstEmit && (hasPendingLocalSyncRef.current || isCloudWritingRef.current)) {
+          return;
         }
+        const savedPrefs = firstEmit ? loadLocalViewPrefs() : null;
+        const incomingState: Partial<TrackerData> = {
+          version: cloudState.version,
+          workstreams: cloudState.workstreams,
+          icsEvents: cloudState.icsEvents,
+          calMeta: cloudState.calMeta,
+          icsFeeds: cloudState.icsFeeds,
+          meetingBriefs: cloudState.meetingBriefs,
+          lastAutoSync: cloudState.lastAutoSync,
+          themeCfg: cloudState.themeCfg,
+          ...(savedPrefs || {}),
+        };
+        const incomingStr = JSON.stringify(
+          extractSyncedPayload(hydrateTrackerData(incomingState))
+        );
+        if (firstEmit || incomingStr !== lastSyncedStrRef.current) {
+          applyCloudSnapshot(incomingState, firstEmit);
+        }
+        setReady(true);
+        firstEmit = false;
       },
-      onReconnect: () => {
-        if (hasPendingLocalSyncRef.current) {
-          const snapshot = latestDataRef.current;
-          void pushServerSyncState(snapshot, clientIdRef.current)
-            .then((res) => {
-              lastKnownRevisionRef.current = res.revision;
-              lastSyncedStrRef.current = JSON.stringify(extractSyncedPayload(snapshot));
-              hasPendingLocalSyncRef.current = false;
-            })
-            .catch(() => {
-              // keep pending for retry
-            });
-        } else {
-          void pullLatestFromServer();
-        }
+      onError: () => {
+        showToast('Unable to sync with cloud database', 'error');
       },
     });
 
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') {
-        if (hasPendingLocalSyncRef.current) {
-          beaconServerSyncState(latestDataRef.current, clientIdRef.current);
-        }
-      } else if (document.visibilityState === 'visible') {
-        void pullLatestFromServer();
+      if (document.visibilityState === 'hidden' && hasPendingLocalSyncRef.current) {
+        void flushCloudSync();
       }
     };
-
-    const onFocus = () => {
-      void pullLatestFromServer();
-    };
-
-    const onOnline = () => {
-      if (hasPendingLocalSyncRef.current) {
-        const snapshot = latestDataRef.current;
-        void pushServerSyncState(snapshot, clientIdRef.current)
-          .then((res) => {
-            lastKnownRevisionRef.current = res.revision;
-            lastSyncedStrRef.current = JSON.stringify(extractSyncedPayload(snapshot));
-            hasPendingLocalSyncRef.current = false;
-          })
-          .catch(() => {
-            // retry on next edit
-          });
-      } else {
-        void pullLatestFromServer();
-      }
-    };
-
     const onPageHide = () => {
       if (hasPendingLocalSyncRef.current) {
-        beaconServerSyncState(latestDataRef.current, clientIdRef.current);
+        void flushCloudSync();
+      }
+    };
+    const onOnline = () => {
+      if (hasPendingLocalSyncRef.current) {
+        void flushCloudSync();
       }
     };
 
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('focus', onFocus);
-    window.addEventListener('online', onOnline);
     window.addEventListener('pagehide', onPageHide);
     window.addEventListener('beforeunload', onPageHide);
+    window.addEventListener('online', onOnline);
 
     return () => {
-      disposeWs();
+      unsubscribe();
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('focus', onFocus);
-      window.removeEventListener('online', onOnline);
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('beforeunload', onPageHide);
+      window.removeEventListener('online', onOnline);
     };
-  }, [ready, applyRemoteSnapshot, pullLatestFromServer]);
+  }, [authReady, userUid, applyCloudSnapshot, flushCloudSync, showToast]);
+
+  const handleGoogleSignIn = async () => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to sign in with Google.';
+      setAuthError(msg.includes('popup-closed-by-user') ? null : msg);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      if (hasPendingLocalSyncRef.current) {
+        await flushCloudSync();
+      }
+      await signOutUser();
+    } catch {
+      showToast('Failed to sign out', 'error');
+    }
+  };
+
+  const handleSetupImportExisting = async () => {
+    if (!user) return;
+    setSetupBusy(true);
+    setSetupError(null);
+    try {
+      const seedData = await loadExistingSeedOrLocalData();
+      const baseline = await initializeCloudWorkspace(user.uid, seedData, false);
+      cloudBaselineRef.current = baseline;
+      applyCloudSnapshot(seedData, true);
+      setNeedsSetup(false);
+      showToast('Workspace migrated to cloud');
+    } catch (err) {
+      setSetupError(
+        err instanceof Error ? err.message : 'Failed to initialize cloud workspace.'
+      );
+    } finally {
+      setSetupBusy(false);
+    }
+  };
+
+  const handleSetupStartEmpty = async () => {
+    if (!user) return;
+    setSetupBusy(true);
+    setSetupError(null);
+    try {
+      const empty = hydrateTrackerData({
+        ...EMPTY_TRACKER_DATA,
+        themeCfg: data.themeCfg,
+      });
+      const baseline = await initializeCloudWorkspace(user.uid, empty, false);
+      cloudBaselineRef.current = baseline;
+      applyCloudSnapshot(empty, true);
+      setNeedsSetup(false);
+      showToast('Cloud workspace ready');
+    } catch (err) {
+      setSetupError(
+        err instanceof Error ? err.message : 'Failed to create cloud workspace.'
+      );
+    } finally {
+      setSetupBusy(false);
+    }
+  };
 
   // Apply theme & listen to system theme changes
   useEffect(() => {
@@ -375,7 +459,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !userUid || needsSetup) return;
     const currentSnapshot = latestDataRef.current;
     const currentSynced = extractSyncedPayload(currentSnapshot);
 
@@ -440,37 +524,30 @@ export default function App() {
       };
     }
 
+    saveThemePrefsSync(currentSnapshot.themeCfg);
+
     if (syncedPayloadStr === lastSyncedStrRef.current) {
-      if (hasPendingLocalSyncRef.current) {
-        hasPendingLocalSyncRef.current = false;
-        void saveLocalCache(currentSnapshot);
+      hasPendingLocalSyncRef.current = false;
+      return;
+    }
+
+    hasPendingLocalSyncRef.current = true;
+
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      void flushCloudSync();
+    }, 1000);
+
+    return () => {
+      if (syncTimerRef.current) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
       }
-      return;
-    }
-
-    hasPendingLocalSyncRef.current = hasSyncBackendRef.current;
-    void saveLocalCache(currentSnapshot);
-
-    if (!hasSyncBackendRef.current) {
-      lastSyncedStrRef.current = syncedPayloadStr;
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      const targetStr = syncedPayloadStr;
-      void pushServerSyncState(currentSnapshot, clientIdRef.current)
-        .then((res) => {
-          lastKnownRevisionRef.current = Math.max(lastKnownRevisionRef.current, res.revision);
-          lastSyncedStrRef.current = targetStr;
-          hasPendingLocalSyncRef.current = false;
-        })
-        .catch(() => {
-          // Keeps hasPendingLocalSyncRef true so reconnect/online flushes it
-        });
-    }, 240);
-
-    return () => window.clearTimeout(timer);
-  }, [ready, syncedPayloadStr]);
+    };
+  }, [ready, userUid, needsSetup, syncedPayloadStr, flushCloudSync]);
 
   const handleUndo = useCallback(() => {
     const entry = undoStackRef.current.pop();
@@ -1584,7 +1661,7 @@ export default function App() {
 
   // Automatically sync calendar when app opens
   useEffect(() => {
-    if (!ready || hasAutoSyncedOnOpenRef.current) return;
+    if (!ready || needsSetup || !userUid || hasAutoSyncedOnOpenRef.current) return;
     const configured = (latestDataRef.current?.icsFeeds || []).filter(
       (r) => (r.url || '').trim() && r.enabled !== false
     );
@@ -1592,7 +1669,7 @@ export default function App() {
       hasAutoSyncedOnOpenRef.current = true;
       void handleSyncFeeds(false, true);
     }
-  }, [ready]);
+  }, [ready, needsSetup, userUid]);
 
   const handleExportIcs = (opts: {
     incWs: boolean;
@@ -1690,14 +1767,13 @@ export default function App() {
       destructive: true,
       onConfirm: async () => {
         setConfirmState(null);
+        if (!user) return;
         try {
-          if (hasSyncBackendRef.current) {
-            const res = await resetServerSyncState(clientIdRef.current);
-            applyRemoteSnapshot(res.state, res.revision);
-          } else {
-            const seeded = await fetchBundledSeedData();
-            applyRemoteSnapshot(seeded, 0);
-          }
+          const seeded = await fetchBundledSeedData();
+          const baseline = await initializeCloudWorkspace(user.uid, seeded, true);
+          cloudBaselineRef.current = baseline;
+          hasPendingLocalSyncRef.current = false;
+          applyCloudSnapshot(seeded, false);
           setActivePrepEvent(null);
           showToast('Restored initial saved workspace');
         } catch {
@@ -1960,11 +2036,42 @@ export default function App() {
     />
   );
 
-  if (!ready) {
+  if (!authReady) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] text-[var(--muted)] text-sm">
         Loading Personal Dashboard…
       </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <SignInScreen
+        onSignIn={() => void handleGoogleSignIn()}
+        loading={authLoading}
+        error={authError}
+      />
+    );
+  }
+
+  if (!ready) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] text-[var(--muted)] text-sm">
+        Syncing your cloud workspace…
+      </div>
+    );
+  }
+
+  if (needsSetup) {
+    return (
+      <WorkspaceSetupScreen
+        userEmail={user.email}
+        busy={setupBusy}
+        error={setupError}
+        onImportExisting={() => void handleSetupImportExisting()}
+        onStartEmpty={() => void handleSetupStartEmpty()}
+        onSignOut={() => void handleSignOut()}
+      />
     );
   }
 
@@ -1997,6 +2104,8 @@ export default function App() {
         onImportJson={() => jsonImportRef.current?.click()}
         onResetDefaultData={handleResetDefaultData}
         searchInputRef={searchInputRef}
+        userEmail={user.email}
+        onSignOut={() => void handleSignOut()}
       />
 
       <FilterBar

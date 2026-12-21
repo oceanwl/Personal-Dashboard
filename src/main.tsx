@@ -50,7 +50,7 @@ class AppErrorBoundary extends React.Component<
             }}
           >
             <h1 style={{ fontSize: '18px', fontWeight: 700, margin: '0 0 8px' }}>
-              Personal Dashboard encountered an error
+              Work Tracker encountered an error
             </h1>
             <p style={{ fontSize: '13px', color: '#94A3B8', margin: '0 0 18px', lineHeight: 1.5 }}>
               {this.state.message}

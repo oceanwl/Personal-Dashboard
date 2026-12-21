@@ -1,0 +1,262 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: default-deny everything unless explicitly allowed below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── Reusable Primitives ───────────────────────────────────────────────────
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidThemeConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll(['mode', 'darkPreset', 'accent'])
+        && cfg.keys().hasOnly(['mode', 'darkPreset', 'accent'])
+        && cfg.mode in ['light', 'dark', 'system']
+        && cfg.darkPreset in ['midnight', 'obsidian', 'nordic', 'espresso']
+        && cfg.accent in ['indigo', 'violet', 'ocean', 'emerald', 'rose', 'amber'];
+    }
+
+    function isValidWorkspace(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'version', 'calMeta', 'icsFeeds', 'themeCfg',
+          'seedInitialized', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'version', 'calMeta', 'icsFeeds', 'themeCfg',
+          'lastAutoSync', 'seedInitialized', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 32
+        && data.calMeta is map && data.calMeta.size() <= 60
+        && data.icsFeeds is list && data.icsFeeds.size() <= 50
+        && (data.icsFeeds.size() == 0 || data.icsFeeds[0] is map)
+        && isValidThemeConfig(data.themeCfg)
+        && (!('lastAutoSync' in data) || data.lastAutoSync == null || data.lastAutoSync is number)
+        && data.seedInitialized is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkstream(data, userId, wsId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'name', 'deadline', 'priority',
+          'remarks', 'archived', 'order', 'tasks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'name', 'deadline', 'priority',
+          'progOverride', 'remarks', 'archived', 'order', 'tasks',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId
+        && data.id is string && isValidId(data.id) && data.id == wsId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.deadline is string && data.deadline.size() <= 32
+        && data.priority in ['critical', 'high', 'medium', 'low']
+        && (!('progOverride' in data) || data.progOverride == null || (data.progOverride is number && data.progOverride >= 0 && data.progOverride <= 100))
+        && data.remarks is string && data.remarks.size() <= 10000
+        && data.archived is bool
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.tasks is list && data.tasks.size() <= 200
+        && (data.tasks.size() == 0 || data.tasks[0] is map)
+        && (!('clientCreatedAt' in data) || data.clientCreatedAt == null || data.clientCreatedAt is number)
+        && (!('clientUpdatedAt' in data) || data.clientUpdatedAt == null || data.clientUpdatedAt is number)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMeetingBrief(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'prepKey', 'title', 'dateStr', 'timeStr',
+          'calLabel', 'text', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'prepKey', 'title', 'dateStr', 'timeStr',
+          'calLabel', 'text', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId
+        && data.prepKey is string && data.prepKey.size() >= 1 && data.prepKey.size() <= 512
+        && data.title is string && data.title.size() <= 300
+        && data.dateStr is string && data.dateStr.size() <= 32
+        && data.timeStr is string && data.timeStr.size() <= 120
+        && data.calLabel is string && data.calLabel.size() <= 120
+        && data.text is string && data.text.size() <= 50000
+        && data.clientUpdatedAt is number
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIcsChunk(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'chunkIndex', 'source', 'events', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'chunkIndex', 'source', 'events', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId
+        && data.chunkIndex is number && data.chunkIndex >= 0 && data.chunkIndex <= 100
+        && data.source is string && data.source.size() <= 200
+        && data.events is list && data.events.size() <= 500
+        && (data.events.size() == 0 || data.events[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ── /users/{userId}/workspaces/{workspaceId} ──────────────────────────────
+    match /users/{userId}/workspaces/{workspaceId} {
+      allow get: if isValidId(userId) && isValidId(workspaceId)
+        && isOwner(userId)
+        && (resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidId(userId) && isValidId(workspaceId)
+        && isOwner(userId)
+        && isValidWorkspace(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) && isValidId(workspaceId)
+        && isOwner(userId)
+        && isValidWorkspace(incoming(), userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'version', 'calMeta', 'icsFeeds', 'themeCfg',
+          'lastAutoSync', 'seedInitialized', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isValidId(workspaceId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // ── /users/{userId}/workstreams/{workstreamId} ────────────────────────────
+    match /users/{userId}/workstreams/{workstreamId} {
+      allow get: if isValidId(userId) && isValidId(workstreamId)
+        && isOwner(userId)
+        && (resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidId(userId) && isValidId(workstreamId)
+        && isOwner(userId)
+        && isValidWorkstream(incoming(), userId, workstreamId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) && isValidId(workstreamId)
+        && isOwner(userId)
+        && isValidWorkstream(incoming(), userId, workstreamId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'deadline', 'priority', 'progOverride', 'remarks',
+          'archived', 'order', 'tasks', 'clientUpdatedAt', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isValidId(workstreamId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // ── /users/{userId}/meetingBriefs/{briefId} ───────────────────────────────
+    match /users/{userId}/meetingBriefs/{briefId} {
+      allow get: if isValidId(userId) && isValidId(briefId)
+        && isOwner(userId)
+        && (resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidId(userId) && isValidId(briefId)
+        && isOwner(userId)
+        && isValidMeetingBrief(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) && isValidId(briefId)
+        && isOwner(userId)
+        && isValidMeetingBrief(incoming(), userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().prepKey == existing().prepKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'dateStr', 'timeStr', 'calLabel',
+          'text', 'clientUpdatedAt', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isValidId(briefId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // ── /users/{userId}/icsChunks/{chunkId} ───────────────────────────────────
+    match /users/{userId}/icsChunks/{chunkId} {
+      allow get: if isValidId(userId) && isValidId(chunkId)
+        && isOwner(userId)
+        && (resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidId(userId) && isValidId(chunkId)
+        && isOwner(userId)
+        && isValidIcsChunk(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) && isValidId(chunkId)
+        && isOwner(userId)
+        && isValidIcsChunk(incoming(), userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'chunkIndex', 'source', 'events', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isValidId(chunkId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

@@ -19,8 +19,8 @@ export default defineConfig(() => {
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: './',
-          name: 'Personal Dashboard',
-          short_name: 'Dashboard',
+          name: 'Work Tracker',
+          short_name: 'Work Tracker',
           description:
             'Responsive desktop and mobile workstream, task, reminder, and calendar dashboard.',
           theme_color: '#212836',
@@ -51,6 +51,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,json}'],
           globIgnores: ['**/work_tracker_4_36baa685.html'],
           navigateFallback: 'index.html',
@@ -125,6 +126,9 @@ export default defineConfig(() => {
       },
     },
     server: {
+      host: '0.0.0.0',
+      port: 3000,
+      allowedHosts: true as const,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

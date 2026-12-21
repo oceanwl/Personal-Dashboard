@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Calendar as CalendarIcon,
+  Cloud,
   Download,
   LayoutGrid,
   ListChecks,
+  LogOut,
   Menu,
   MoreVertical,
   Palette,
@@ -44,6 +46,8 @@ interface TopHeaderProps {
   onImportJson: () => void;
   onResetDefaultData: () => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
+  userEmail?: string | null;
+  onSignOut?: () => void;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -64,6 +68,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onImportJson,
   onResetDefaultData,
   searchInputRef,
+  userEmail,
+  onSignOut,
 }) => {
   const [themeOpen, setThemeOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -261,7 +267,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </button>
 
           {dataMenuOpen && (
-            <div className="absolute right-0 mt-1.5 w-56 rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--sh-lg)] py-1.5 z-[180]">
+            <div className="absolute right-0 mt-1.5 w-60 rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--sh-lg)] py-1.5 z-[180]">
+              {userEmail && (
+                <>
+                  <div className="px-3.5 py-2 flex items-center gap-2 text-[11.5px] text-[var(--muted)]">
+                    <Cloud className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="truncate" title={userEmail}>
+                      {userEmail}
+                    </span>
+                  </div>
+                  <div className="my-1 border-t border-[var(--border)]" />
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -296,6 +313,22 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 <RotateCcw className="w-3.5 h-3.5" />
                 Restore Initial Snapshot
               </button>
+              {onSignOut && (
+                <>
+                  <div className="my-1 border-t border-[var(--border)]" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDataMenuOpen(false);
+                      onSignOut();
+                    }}
+                    className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign Out
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
