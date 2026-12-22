@@ -371,6 +371,13 @@ export async function loadExistingSeedOrLocalData(): Promise<TrackerData> {
   }
 }
 
+function getFirestoreErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err) {
+    return String((err as { code?: unknown }).code || '');
+  }
+  return '';
+}
+
 export async function initializeCloudWorkspace(
   uid: string,
   initialData: TrackerData,
@@ -380,51 +387,178 @@ export async function initializeCloudWorkspace(
   const metaRef = doc(db, 'users', uid, 'workspaces', WORKSPACE_DOC_ID);
   const metaPayload = buildMetaPayload(initialData);
 
-  if (replaceExisting) {
-    // Clear obsolete docs first before writing replacement snapshot
-    const [wsSnap, briefSnap, chunkSnap] = await Promise.all([
-      getDocs(
-        query(
-          collection(db, 'users', uid, 'workstreams'),
-          where('ownerId', '==', uid),
-          limit(MAX_WORKSTREAMS)
-        )
-      ).catch((error) =>
-        handleFirestoreError(error, OperationType.LIST, `users/${uid}/workstreams`)
-      ),
-      getDocs(
-        query(
-          collection(db, 'users', uid, 'meetingBriefs'),
-          where('ownerId', '==', uid),
-          limit(MAX_BRIEFS)
-        )
-      ).catch((error) =>
-        handleFirestoreError(error, OperationType.LIST, `users/${uid}/meetingBriefs`)
-      ),
-      getDocs(
-        query(
-          collection(db, 'users', uid, 'icsChunks'),
-          where('ownerId', '==', uid),
-          limit(MAX_CHUNKS)
-        )
-      ).catch((error) =>
-        handleFirestoreError(error, OperationType.LIST, `users/${uid}/icsChunks`)
-      ),
-    ]);
+  // Inspect existing docs first so we preserve immutable createdAt on retries/resets
+  const [wsSnap, briefSnap, chunkSnap, existingMeta] = await Promise.all([
+    getDocs(
+      query(
+        collection(db, 'users', uid, 'workstreams'),
+        where('ownerId', '==', uid),
+        limit(MAX_WORKSTREAMS)
+      )
+    ).catch((error) =>
+      handleFirestoreError(error, OperationType.LIST, `users/${uid}/workstreams`)
+    ),
+    getDocs(
+      query(
+        collection(db, 'users', uid, 'meetingBriefs'),
+        where('ownerId', '==', uid),
+        limit(MAX_BRIEFS)
+      )
+    ).catch((error) =>
+      handleFirestoreError(error, OperationType.LIST, `users/${uid}/meetingBriefs`)
+    ),
+    getDocs(
+      query(
+        collection(db, 'users', uid, 'icsChunks'),
+        where('ownerId', '==', uid),
+        limit(MAX_CHUNKS)
+      )
+    ).catch((error) =>
+      handleFirestoreError(error, OperationType.LIST, `users/${uid}/icsChunks`)
+    ),
+    getDoc(metaRef).catch((error) =>
+      handleFirestoreError(error, OperationType.GET, metaPath)
+    ),
+  ]);
 
+  const existingWsIds = new Set<string>();
+  wsSnap.forEach((d) => existingWsIds.add(d.id));
+  const existingBriefIds = new Set<string>();
+  briefSnap.forEach((d) => existingBriefIds.add(d.id));
+  const existingChunkIds = new Set<string>();
+  chunkSnap.forEach((d) => existingChunkIds.add(d.id));
+
+  const wsList = (initialData.workstreams || []).slice(0, MAX_WORKSTREAMS);
+  const wsPayloads = wsList.map((ws, idx) => buildWorkstreamPayload(ws, idx));
+  const nextWsIds = new Set(wsPayloads.map((p) => p.id));
+
+  const briefEntries = Object.entries(initialData.meetingBriefs || {})
+    .slice(0, MAX_BRIEFS)
+    .filter(([prepKey]) => !!prepKey)
+    .map(([prepKey, brief]) => ({
+      docId: toBriefDocId(prepKey),
+      payload: buildBriefPayload(prepKey, brief),
+    }));
+  const nextBriefIds = new Set(briefEntries.map((b) => b.docId));
+
+  const chunks = chunkIcsEvents(initialData.icsEvents || []);
+  const nextChunkIds = new Set(chunks.map((c) => c.id));
+
+  // If replacing an existing workspace, delete obsolete documents first
+  if (replaceExisting) {
     const delBatch = writeBatch(db);
-    wsSnap.forEach((d) => delBatch.delete(d.ref));
-    briefSnap.forEach((d) => delBatch.delete(d.ref));
-    chunkSnap.forEach((d) => delBatch.delete(d.ref));
-    try {
-      await delBatch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
+    let hasDeletes = false;
+    wsSnap.forEach((d) => {
+      if (!nextWsIds.has(d.id)) {
+        delBatch.delete(d.ref);
+        hasDeletes = true;
+      }
+    });
+    briefSnap.forEach((d) => {
+      if (!nextBriefIds.has(d.id)) {
+        delBatch.delete(d.ref);
+        hasDeletes = true;
+      }
+    });
+    chunkSnap.forEach((d) => {
+      if (!nextChunkIds.has(d.id)) {
+        delBatch.delete(d.ref);
+        hasDeletes = true;
+      }
+    });
+    if (hasDeletes) {
+      try {
+        await delBatch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
+      }
     }
   }
 
+  // Write workstreams & briefs BEFORE workspaces/main so listeners never render an empty state
+  if (wsPayloads.length > 0 || briefEntries.length > 0) {
+    const batch = writeBatch(db);
+    wsPayloads.forEach((p) => {
+      const ref = doc(db, 'users', uid, 'workstreams', p.id);
+      if (existingWsIds.has(p.id)) {
+        batch.update(ref, {
+          name: p.name,
+          deadline: p.deadline,
+          priority: p.priority,
+          progOverride: p.progOverride,
+          remarks: p.remarks,
+          archived: p.archived,
+          order: p.order,
+          tasks: p.tasks,
+          clientUpdatedAt: p.clientUpdatedAt,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(ref, {
+          ownerId: uid,
+          ...p,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+    briefEntries.forEach(({ docId, payload }) => {
+      const ref = doc(db, 'users', uid, 'meetingBriefs', docId);
+      if (existingBriefIds.has(docId)) {
+        batch.update(ref, {
+          title: payload.title,
+          dateStr: payload.dateStr,
+          timeStr: payload.timeStr,
+          calLabel: payload.calLabel,
+          text: payload.text,
+          clientUpdatedAt: payload.clientUpdatedAt,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(ref, {
+          ownerId: uid,
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `users/${uid}/workstreams`);
+    }
+  }
+
+  // Write chunked calendar events preserving createdAt if a chunk already exists
+  for (const chunk of chunks) {
+    const cPath = `users/${uid}/icsChunks/${chunk.id}`;
+    const cRef = doc(db, 'users', uid, 'icsChunks', chunk.id);
+    try {
+      if (existingChunkIds.has(chunk.id)) {
+        await updateDoc(cRef, {
+          chunkIndex: chunk.chunkIndex,
+          source: chunk.source,
+          events: chunk.events,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(cRef, {
+          ownerId: uid,
+          chunkIndex: chunk.chunkIndex,
+          source: chunk.source,
+          events: chunk.events,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, cPath);
+    }
+  }
+
+  // Commit workspaces/main LAST as the readiness marker
   try {
-    const existingMeta = await getDoc(metaRef);
     if (existingMeta.exists()) {
       await updateDoc(metaRef, {
         ...metaPayload,
@@ -442,55 +576,6 @@ export async function initializeCloudWorkspace(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, metaPath);
-  }
-
-  // Write workstreams & briefs in a batch (typically <= 10 docs)
-  const wsList = (initialData.workstreams || []).slice(0, MAX_WORKSTREAMS);
-  const briefEntries = Object.entries(initialData.meetingBriefs || {}).slice(0, MAX_BRIEFS);
-  if (wsList.length > 0 || briefEntries.length > 0) {
-    const batch = writeBatch(db);
-    wsList.forEach((ws, idx) => {
-      const p = buildWorkstreamPayload(ws, idx);
-      batch.set(doc(db, 'users', uid, 'workstreams', p.id), {
-        ownerId: uid,
-        ...p,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    });
-    briefEntries.forEach(([prepKey, brief]) => {
-      if (!prepKey) return;
-      const docId = toBriefDocId(prepKey);
-      batch.set(doc(db, 'users', uid, 'meetingBriefs', docId), {
-        ownerId: uid,
-        ...buildBriefPayload(prepKey, brief),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    });
-    try {
-      await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `users/${uid}/workstreams`);
-    }
-  }
-
-  // Write chunked calendar events sequentially/in small batches to respect size limits
-  const chunks = chunkIcsEvents(initialData.icsEvents || []);
-  for (const chunk of chunks) {
-    const cPath = `users/${uid}/icsChunks/${chunk.id}`;
-    try {
-      await setDoc(doc(db, 'users', uid, 'icsChunks', chunk.id), {
-        ownerId: uid,
-        chunkIndex: chunk.chunkIndex,
-        source: chunk.source,
-        events: chunk.events,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, cPath);
-    }
   }
 
   return createSyncBaseline(initialData);
@@ -526,6 +611,47 @@ export async function syncWorkspaceDiffToCloud(
     }
   }
 
+  const upsertDocSafe = async (
+    ref: ReturnType<typeof doc>,
+    createData: Record<string, unknown>,
+    updateData: Record<string, unknown>,
+    path: string,
+    preferUpdate: boolean
+  ) => {
+    if (preferUpdate) {
+      try {
+        await updateDoc(ref, updateData);
+        return;
+      } catch (err) {
+        if (getFirestoreErrorCode(err) === 'not-found') {
+          try {
+            await setDoc(ref, createData);
+            return;
+          } catch (createErr) {
+            handleFirestoreError(createErr, OperationType.CREATE, path);
+          }
+        }
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    } else {
+      try {
+        await setDoc(ref, createData);
+        return;
+      } catch (err) {
+        // Handle multi-device create race where another tab/PWA created the doc first
+        if (getFirestoreErrorCode(err) === 'permission-denied') {
+          try {
+            await updateDoc(ref, updateData);
+            return;
+          } catch {
+            // Fall through to report the original create error
+          }
+        }
+        handleFirestoreError(err, OperationType.CREATE, path);
+      }
+    }
+  };
+
   // 2. Workstreams diff
   const nextWsMap = new Map<string, ReturnType<typeof buildWorkstreamPayload>>();
   (data.workstreams || []).slice(0, MAX_WORKSTREAMS).forEach((ws, idx) => {
@@ -540,40 +666,31 @@ export async function syncWorkspaceDiffToCloud(
     if (str === prevStr) continue;
     const wsPath = `users/${uid}/workstreams/${id}`;
     const wsRef = doc(db, 'users', uid, 'workstreams', id);
-    if (prevStr === undefined) {
-      wsWrites.push(
-        setDoc(wsRef, {
-          ownerId: uid,
-          ...payload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        })
-          .then(() => {
-            nextBaseline.workstreams.set(id, str);
-          })
-          .catch((error) => handleFirestoreError(error, OperationType.CREATE, wsPath))
-      );
-    } else {
-      const updatePayload = {
-        name: payload.name,
-        deadline: payload.deadline,
-        priority: payload.priority,
-        progOverride: payload.progOverride,
-        remarks: payload.remarks,
-        archived: payload.archived,
-        order: payload.order,
-        tasks: payload.tasks,
-        clientUpdatedAt: payload.clientUpdatedAt,
-        updatedAt: serverTimestamp(),
-      };
-      wsWrites.push(
-        updateDoc(wsRef, updatePayload)
-          .then(() => {
-            nextBaseline.workstreams.set(id, str);
-          })
-          .catch((error) => handleFirestoreError(error, OperationType.UPDATE, wsPath))
-      );
-    }
+    const createPayload = {
+      ownerId: uid,
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    const updatePayload = {
+      name: payload.name,
+      deadline: payload.deadline,
+      priority: payload.priority,
+      progOverride: payload.progOverride,
+      remarks: payload.remarks,
+      archived: payload.archived,
+      order: payload.order,
+      tasks: payload.tasks,
+      clientUpdatedAt: payload.clientUpdatedAt,
+      updatedAt: serverTimestamp(),
+    };
+    wsWrites.push(
+      upsertDocSafe(wsRef, createPayload, updatePayload, wsPath, prevStr !== undefined).then(
+        () => {
+          nextBaseline.workstreams.set(id, str);
+        }
+      )
+    );
   }
   for (const oldId of baseline.workstreams.keys()) {
     if (nextWsMap.has(oldId)) continue;
@@ -583,7 +700,13 @@ export async function syncWorkspaceDiffToCloud(
         .then(() => {
           nextBaseline.workstreams.delete(oldId);
         })
-        .catch((error) => handleFirestoreError(error, OperationType.DELETE, wsPath))
+        .catch((error) => {
+          if (getFirestoreErrorCode(error) === 'not-found') {
+            nextBaseline.workstreams.delete(oldId);
+            return;
+          }
+          handleFirestoreError(error, OperationType.DELETE, wsPath);
+        })
     );
   }
   if (wsWrites.length) await Promise.all(wsWrites);
@@ -604,36 +727,28 @@ export async function syncWorkspaceDiffToCloud(
     if (str === prevStr) continue;
     const bPath = `users/${uid}/meetingBriefs/${docId}`;
     const bRef = doc(db, 'users', uid, 'meetingBriefs', docId);
-    if (prevStr === undefined) {
-      briefWrites.push(
-        setDoc(bRef, {
-          ownerId: uid,
-          ...payload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        })
-          .then(() => {
-            nextBaseline.briefs.set(docId, str);
-          })
-          .catch((error) => handleFirestoreError(error, OperationType.CREATE, bPath))
-      );
-    } else {
-      briefWrites.push(
-        updateDoc(bRef, {
-          title: payload.title,
-          dateStr: payload.dateStr,
-          timeStr: payload.timeStr,
-          calLabel: payload.calLabel,
-          text: payload.text,
-          clientUpdatedAt: payload.clientUpdatedAt,
-          updatedAt: serverTimestamp(),
-        })
-          .then(() => {
-            nextBaseline.briefs.set(docId, str);
-          })
-          .catch((error) => handleFirestoreError(error, OperationType.UPDATE, bPath))
-      );
-    }
+    const createPayload = {
+      ownerId: uid,
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    const updatePayload = {
+      title: payload.title,
+      dateStr: payload.dateStr,
+      timeStr: payload.timeStr,
+      calLabel: payload.calLabel,
+      text: payload.text,
+      clientUpdatedAt: payload.clientUpdatedAt,
+      updatedAt: serverTimestamp(),
+    };
+    briefWrites.push(
+      upsertDocSafe(bRef, createPayload, updatePayload, bPath, prevStr !== undefined).then(
+        () => {
+          nextBaseline.briefs.set(docId, str);
+        }
+      )
+    );
   }
   for (const oldDocId of baseline.briefs.keys()) {
     if (nextBriefMap.has(oldDocId)) continue;
@@ -643,7 +758,13 @@ export async function syncWorkspaceDiffToCloud(
         .then(() => {
           nextBaseline.briefs.delete(oldDocId);
         })
-        .catch((error) => handleFirestoreError(error, OperationType.DELETE, bPath))
+        .catch((error) => {
+          if (getFirestoreErrorCode(error) === 'not-found') {
+            nextBaseline.briefs.delete(oldDocId);
+            return;
+          }
+          handleFirestoreError(error, OperationType.DELETE, bPath);
+        })
     );
   }
   if (briefWrites.length) await Promise.all(briefWrites);
@@ -664,35 +785,27 @@ export async function syncWorkspaceDiffToCloud(
     if (str === prevStr) continue;
     const cPath = `users/${uid}/icsChunks/${id}`;
     const cRef = doc(db, 'users', uid, 'icsChunks', id);
-    if (prevStr === undefined) {
-      chunkWrites.push(
-        setDoc(cRef, {
-          ownerId: uid,
-          chunkIndex: c.chunkIndex,
-          source: c.source,
-          events: c.events,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        })
-          .then(() => {
-            nextBaseline.icsChunks.set(id, str);
-          })
-          .catch((error) => handleFirestoreError(error, OperationType.CREATE, cPath))
-      );
-    } else {
-      chunkWrites.push(
-        updateDoc(cRef, {
-          chunkIndex: c.chunkIndex,
-          source: c.source,
-          events: c.events,
-          updatedAt: serverTimestamp(),
-        })
-          .then(() => {
-            nextBaseline.icsChunks.set(id, str);
-          })
-          .catch((error) => handleFirestoreError(error, OperationType.UPDATE, cPath))
-      );
-    }
+    const createPayload = {
+      ownerId: uid,
+      chunkIndex: c.chunkIndex,
+      source: c.source,
+      events: c.events,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    const updatePayload = {
+      chunkIndex: c.chunkIndex,
+      source: c.source,
+      events: c.events,
+      updatedAt: serverTimestamp(),
+    };
+    chunkWrites.push(
+      upsertDocSafe(cRef, createPayload, updatePayload, cPath, prevStr !== undefined).then(
+        () => {
+          nextBaseline.icsChunks.set(id, str);
+        }
+      )
+    );
   }
   for (const oldId of baseline.icsChunks.keys()) {
     if (nextChunkMap.has(oldId)) continue;
@@ -702,7 +815,13 @@ export async function syncWorkspaceDiffToCloud(
         .then(() => {
           nextBaseline.icsChunks.delete(oldId);
         })
-        .catch((error) => handleFirestoreError(error, OperationType.DELETE, cPath))
+        .catch((error) => {
+          if (getFirestoreErrorCode(error) === 'not-found') {
+            nextBaseline.icsChunks.delete(oldId);
+            return;
+          }
+          handleFirestoreError(error, OperationType.DELETE, cPath);
+        })
     );
   }
   if (chunkWrites.length) await Promise.all(chunkWrites);
@@ -747,6 +866,19 @@ export function subscribeCloudWorkspace(
 
   const unsubs: Unsubscribe[] = [];
 
+  const handleListenerError = (
+    err: unknown,
+    op: OperationType,
+    path: string
+  ) => {
+    const code = getFirestoreErrorCode(err);
+    callbacks.onError(err);
+    if (code === 'unavailable' || code === 'resource-exhausted') {
+      return;
+    }
+    handleFirestoreError(err, op, path);
+  };
+
   const metaPath = `users/${uid}/workspaces/${WORKSPACE_DOC_ID}`;
   unsubs.push(
     onSnapshot(
@@ -769,8 +901,7 @@ export function subscribeCloudWorkspace(
         emitIfReady();
       },
       (err) => {
-        callbacks.onError(err);
-        handleFirestoreError(err, OperationType.GET, metaPath);
+        handleListenerError(err, OperationType.GET, metaPath);
       }
     )
   );
@@ -813,8 +944,7 @@ export function subscribeCloudWorkspace(
         emitIfReady();
       },
       (err) => {
-        callbacks.onError(err);
-        handleFirestoreError(err, OperationType.LIST, wsPath);
+        handleListenerError(err, OperationType.LIST, wsPath);
       }
     )
   );
@@ -846,8 +976,7 @@ export function subscribeCloudWorkspace(
         emitIfReady();
       },
       (err) => {
-        callbacks.onError(err);
-        handleFirestoreError(err, OperationType.LIST, briefsPath);
+        handleListenerError(err, OperationType.LIST, briefsPath);
       }
     )
   );
@@ -875,8 +1004,7 @@ export function subscribeCloudWorkspace(
         emitIfReady();
       },
       (err) => {
-        callbacks.onError(err);
-        handleFirestoreError(err, OperationType.LIST, chunksPath);
+        handleListenerError(err, OperationType.LIST, chunksPath);
       }
     )
   );

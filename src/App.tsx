@@ -313,8 +313,18 @@ export default function App() {
         setReady(true);
         firstEmit = false;
       },
-      onError: () => {
-        showToast('Unable to sync with cloud database', 'error');
+      onError: (err) => {
+        const msg =
+          err && typeof err === 'object' && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (msg === 'resource-exhausted') {
+          showToast('Cloud storage daily quota exceeded — try again tomorrow', 'error');
+        } else if (msg === 'unavailable') {
+          showToast('Cloud temporarily unreachable — offline edits will sync', 'error');
+        } else {
+          showToast('Unable to sync with cloud database', 'error');
+        }
       },
     });
 
@@ -377,10 +387,12 @@ export default function App() {
     if (!user) return;
     setSetupBusy(true);
     setSetupError(null);
+    isCloudWritingRef.current = true;
     try {
       const seedData = await loadExistingSeedOrLocalData();
       const baseline = await initializeCloudWorkspace(user.uid, seedData, false);
       cloudBaselineRef.current = baseline;
+      hasPendingLocalSyncRef.current = false;
       applyCloudSnapshot(seedData, true);
       setNeedsSetup(false);
       showToast('Workspace migrated to cloud');
@@ -389,6 +401,7 @@ export default function App() {
         err instanceof Error ? err.message : 'Failed to initialize cloud workspace.'
       );
     } finally {
+      isCloudWritingRef.current = false;
       setSetupBusy(false);
     }
   };
@@ -397,6 +410,7 @@ export default function App() {
     if (!user) return;
     setSetupBusy(true);
     setSetupError(null);
+    isCloudWritingRef.current = true;
     try {
       const empty = hydrateTrackerData({
         ...EMPTY_TRACKER_DATA,
@@ -404,6 +418,7 @@ export default function App() {
       });
       const baseline = await initializeCloudWorkspace(user.uid, empty, false);
       cloudBaselineRef.current = baseline;
+      hasPendingLocalSyncRef.current = false;
       applyCloudSnapshot(empty, true);
       setNeedsSetup(false);
       showToast('Cloud workspace ready');
@@ -412,6 +427,7 @@ export default function App() {
         err instanceof Error ? err.message : 'Failed to create cloud workspace.'
       );
     } finally {
+      isCloudWritingRef.current = false;
       setSetupBusy(false);
     }
   };
@@ -1768,6 +1784,7 @@ export default function App() {
       onConfirm: async () => {
         setConfirmState(null);
         if (!user) return;
+        isCloudWritingRef.current = true;
         try {
           const seeded = await fetchBundledSeedData();
           const baseline = await initializeCloudWorkspace(user.uid, seeded, true);
@@ -1778,6 +1795,8 @@ export default function App() {
           showToast('Restored initial saved workspace');
         } catch {
           showToast('Failed to restore initial workspace', 'error');
+        } finally {
+          isCloudWritingRef.current = false;
         }
       },
     });
