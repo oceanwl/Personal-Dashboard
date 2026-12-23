@@ -208,3 +208,18 @@ body,
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+
+html,
+body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+/* Prevent iOS Safari / installed PWA auto-zoom ("screen expanding") when focusing inputs */
+@media (max-width: 767px), (hover: none) and (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']):not([type='hidden']),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}

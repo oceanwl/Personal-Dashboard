@@ -41,7 +41,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        className={`w-full ${maxWidthClass} bg-[var(--surface)] border border-[var(--border)] rounded-t-2xl sm:rounded-2xl shadow-[var(--sh-lg)] max-h-[92vh] flex flex-col overflow-hidden`}
+        className={`w-full ${maxWidthClass} bg-[var(--surface)] border border-[var(--border)] rounded-t-2xl sm:rounded-2xl shadow-[var(--sh-lg)] max-h-[92dvh] flex flex-col overflow-hidden`}
       >
         <div className="sm:hidden w-10 h-1 bg-[var(--border)] rounded-full mx-auto mt-2.5 shrink-0" />
 
