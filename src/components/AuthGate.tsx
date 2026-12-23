@@ -40,7 +40,7 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
         </p>
 
         {error && (
-          <div className="mb-4 px-3 py-2.5 rounded-lg bg-[var(--tag-crit-bg)] border border-[var(--tag-crit-bd)] text-[var(--crit)] text-xs leading-snug">
+          <div className="mb-4 px-3 py-2.5 rounded-lg bg-[var(--tag-crit-bg)] border border-[var(--tag-crit-bd)] text-[var(--crit)] text-xs leading-snug break-words [overflow-wrap:anywhere] max-h-40 overflow-y-auto">
             {error}
           </div>
         )}
@@ -121,7 +121,7 @@ export const WorkspaceSetupScreen: React.FC<WorkspaceSetupScreenProps> = ({
         </p>
 
         {error && (
-          <div className="mb-4 px-3 py-2.5 rounded-lg bg-[var(--tag-crit-bg)] border border-[var(--tag-crit-bd)] text-[var(--crit)] text-xs leading-snug">
+          <div className="mb-4 px-3 py-2.5 rounded-lg bg-[var(--tag-crit-bg)] border border-[var(--tag-crit-bd)] text-[var(--crit)] text-xs leading-snug break-words [overflow-wrap:anywhere] max-h-40 overflow-y-auto">
             {error}
           </div>
         )}

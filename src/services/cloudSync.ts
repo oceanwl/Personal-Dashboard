@@ -132,6 +132,45 @@ function normalizeThemeCfg(cfg: Partial<ThemeConfig> | undefined): ThemeConfig {
   return { mode, darkPreset, accent };
 }
 
+const CLOUD_TRACKER_CAL_KEY = 'tracker_builtin';
+const RESERVED_FIELD_RE = /^__.*__$/;
+const RESERVED_KEY_PREFIX = 'esc_reserved_';
+
+function encodeCalMetaForCloud(
+  raw: Record<string, CalMetaEntry>
+): Record<string, CalMetaEntry> {
+  const out: Record<string, CalMetaEntry> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!k) continue;
+    let cloudKey = k;
+    if (k === TRACKER_CAL_KEY) {
+      cloudKey = CLOUD_TRACKER_CAL_KEY;
+    } else if (RESERVED_FIELD_RE.test(k)) {
+      cloudKey = `${RESERVED_KEY_PREFIX}${k}`;
+    }
+    out[cloudKey] = v;
+  }
+  return out;
+}
+
+function decodeCalMetaFromCloud(
+  raw: Record<string, CalMetaEntry> | undefined,
+  accent: AccentKey
+): Record<string, CalMetaEntry> {
+  const decoded: Record<string, CalMetaEntry> = {};
+  for (const [k, v] of Object.entries(raw || {})) {
+    if (!k) continue;
+    let appKey = k;
+    if (k === CLOUD_TRACKER_CAL_KEY || k === TRACKER_CAL_KEY) {
+      appKey = TRACKER_CAL_KEY;
+    } else if (k.startsWith(RESERVED_KEY_PREFIX)) {
+      appKey = k.slice(RESERVED_KEY_PREFIX.length);
+    }
+    decoded[appKey] = v;
+  }
+  return normalizeCalMeta(decoded, accent);
+}
+
 function normalizeCalMeta(
   raw: Record<string, CalMetaEntry> | undefined,
   accent: AccentKey
@@ -170,7 +209,7 @@ function normalizeIcsFeeds(raw: IcsFeed[] | undefined): IcsFeed[] {
 
 function buildMetaPayload(data: TrackerData) {
   const themeCfg = normalizeThemeCfg(data.themeCfg);
-  const calMeta = normalizeCalMeta(data.calMeta, themeCfg.accent);
+  const calMeta = encodeCalMetaForCloud(normalizeCalMeta(data.calMeta, themeCfg.accent));
   const icsFeeds = normalizeIcsFeeds(data.icsFeeds);
   const version = clampStr(data.version, 32, 'wt_v14') || 'wt_v14';
   const lastAutoSync =
@@ -891,7 +930,7 @@ export function subscribeCloudWorkspace(
           const themeCfg = normalizeThemeCfg(d.themeCfg as Partial<ThemeConfig>);
           current.version = typeof d.version === 'string' ? d.version : 'wt_v14';
           current.themeCfg = themeCfg;
-          current.calMeta = normalizeCalMeta(
+          current.calMeta = decodeCalMetaFromCloud(
             d.calMeta as Record<string, CalMetaEntry>,
             themeCfg.accent
           );

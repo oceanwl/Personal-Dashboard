@@ -364,9 +364,25 @@ export default function App() {
     try {
       await signInWithGoogle();
     } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
       const msg =
         err instanceof Error ? err.message : 'Unable to sign in with Google.';
-      setAuthError(msg.includes('popup-closed-by-user') ? null : msg);
+      if (code === 'auth/unauthorized-domain' || msg.includes('auth/unauthorized-domain')) {
+        const host =
+          typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setAuthError(
+          `Sign-in blocked because "${host}" is not in Firebase Authorized domains. Add it in Firebase Console → Authentication → Settings → Authorized domains, then refresh and try again.`
+        );
+      } else {
+        setAuthError(
+          code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')
+            ? null
+            : msg
+        );
+      }
     } finally {
       setAuthLoading(false);
     }

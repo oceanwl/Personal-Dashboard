@@ -470,8 +470,8 @@ async function main() {
             if (id.includes('/vite/dist/client/client.mjs') || id.endsWith('/@vite/client')) {
               return {
                 code: code.replace(
-                  'transport.connect(createHMRHandler(handleMessage));',
-                  '/* HMR WebSocket disabled in middleware mode */'
+                  /const transport = normalizeModuleRunnerTransport\(\(\(\) => \{[\s\S]*?\}\)\(\)\);/,
+                  'const transport = { async connect() {}, async disconnect() {}, async send() {}, async invoke() {} }; /* HMR WebSocket disabled in middleware mode */'
                 ),
                 map: null,
               };
