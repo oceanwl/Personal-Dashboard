@@ -250,6 +250,75 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "FinanceLedger": {
+      "title": "FinanceLedger",
+      "description": "Personal finance schema, yearly stocktakes, and monthly ledger entries for the Finance tab.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated owner UID."
+        },
+        "schemaVersion": {
+          "type": "number",
+          "description": "Finance schema version number."
+        },
+        "selectedYear": {
+          "type": "number",
+          "description": "Default active year."
+        },
+        "cutoffMonth": {
+          "type": "number",
+          "description": "YTD cutoff month index (0-11)."
+        },
+        "overallBasis": {
+          "type": "string",
+          "enum": ["accumulated", "ytd_only", "monthly"],
+          "description": "Active calculation basis for overview charts."
+        },
+        "summaryMonth": {
+          "type": "number",
+          "description": "Active monthly summary month index (0-11)."
+        },
+        "isDemoData": {
+          "type": "boolean",
+          "description": "True while viewing sample demo data prior to user edits."
+        },
+        "schema": {
+          "type": "array",
+          "description": "Ordered list of financial subcategories and line items (max 60 subcategories)."
+        },
+        "years": {
+          "type": "object",
+          "description": "Map of 4-digit year strings to FinanceYearData snapshots (max 25 years)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "schemaVersion",
+        "selectedYear",
+        "cutoffMonth",
+        "overallBasis",
+        "summaryMonth",
+        "isDemoData",
+        "schema",
+        "years",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -276,6 +345,12 @@
         "$ref": "#/entities/IcsEventChunk"
       },
       "description": "Chunked imported calendar events owned by userId."
+    },
+    "/users/{userId}/finance/{docId}": {
+      "schema": {
+        "$ref": "#/entities/FinanceLedger"
+      },
+      "description": "Private personal finance ledger owned by userId."
     }
   }
 }

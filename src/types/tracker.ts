@@ -102,8 +102,8 @@ export interface ThemeConfig {
 }
 
 export type TaskLayout = 'focus' | 'stack';
-export type AppTab = 'tracker' | 'calendar';
-export type MobileTab = 'tasks' | 'calendar';
+export type AppTab = 'tracker' | 'calendar' | 'finance';
+export type MobileTab = 'tasks' | 'calendar' | 'finance';
 
 export interface TrackerData {
   version?: string;

@@ -14,6 +14,7 @@ import {
   SlidersHorizontal,
   Undo2,
   Upload,
+  Wallet,
   X,
 } from 'lucide-react';
 import type {
@@ -100,7 +101,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           <button
             type="button"
             onClick={onToggleSidebar}
-            disabled={appTab === 'calendar'}
+            disabled={appTab !== 'tracker'}
             title="Toggle sidebar"
             className="hidden lg:flex w-8 h-8 rounded-lg items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] disabled:opacity-25 disabled:pointer-events-none cursor-pointer transition-colors"
           >
@@ -126,7 +127,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <button
               type="button"
               onClick={() => onSetAppTab('tracker')}
-              className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
+              className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
                 appTab === 'tracker'
                   ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--sh)]'
                   : 'text-[var(--muted)] hover:text-[var(--text)]'
@@ -138,7 +139,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <button
               type="button"
               onClick={() => onSetAppTab('calendar')}
-              className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
+              className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
                 appTab === 'calendar'
                   ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--sh)]'
                   : 'text-[var(--muted)] hover:text-[var(--text)]'
@@ -146,6 +147,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             >
               <CalendarIcon className="w-3.5 h-3.5" />
               Calendar
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetAppTab('finance')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
+                appTab === 'finance'
+                  ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--sh)]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              Finance
             </button>
           </div>
         </div>

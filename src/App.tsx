@@ -6,6 +6,7 @@ import { CalendarSettingsModal } from './components/CalendarSettingsModal';
 import { CalendarTab } from './components/CalendarTab';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { FilterBar } from './components/FilterBar';
+import { FinanceTab } from './components/finance/FinanceTab';
 import { LeftSidebar } from './components/LeftSidebar';
 import { MobileNav } from './components/MobileNav';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -28,6 +29,12 @@ import {
 } from './services/cloudSync';
 import { auth, signInWithGoogle, signOutUser } from './services/firebase';
 import {
+  loadLocalFinanceCache,
+  saveCloudFinance,
+  saveLocalFinanceCache,
+  subscribeCloudFinance,
+} from './services/financeSync';
+import {
   EMPTY_TRACKER_DATA,
   extractSyncedPayload,
   fetchBundledSeedData,
@@ -39,6 +46,7 @@ import {
   saveThemePrefsSync,
   type SyncedWorkspacePayload,
 } from './services/storage';
+import type { FinanceData } from './types/finance';
 import type {
   AccentKey,
   AppTab,
@@ -94,6 +102,16 @@ export default function App() {
 
   const [appTab, setAppTab] = useState<AppTab>('tracker');
   const [mobileTab, setMobileTab] = useState<MobileTab>('tasks');
+
+  const [financeData, setFinanceData] = useState<FinanceData>(() =>
+    loadLocalFinanceCache()
+  );
+  const financeDocExistsRef = useRef(false);
+  const financeLatestRef = useRef<FinanceData>(financeData);
+  const financePendingRef = useRef(false);
+  const financeWritingRef = useRef(false);
+  const financeTimerRef = useRef<number | null>(null);
+  financeLatestRef.current = financeData;
 
   const nowInit = useMemo(() => new Date(), []);
   const [calYear, setCalYear] = useState(() => nowInit.getFullYear());
@@ -357,6 +375,101 @@ export default function App() {
       window.removeEventListener('online', onOnline);
     };
   }, [authReady, userUid, applyCloudSnapshot, flushCloudSync, showToast]);
+
+  const flushFinanceSync = useCallback(async () => {
+    if (!userUid || financeWritingRef.current || !financePendingRef.current) return;
+    if (financeTimerRef.current !== null) {
+      window.clearTimeout(financeTimerRef.current);
+      financeTimerRef.current = null;
+    }
+    financePendingRef.current = false;
+    financeWritingRef.current = true;
+    try {
+      await saveCloudFinance(userUid, financeLatestRef.current, financeDocExistsRef.current);
+      financeDocExistsRef.current = true;
+    } catch {
+      financePendingRef.current = true;
+      showToast('Failed to save finance changes', 'error');
+    } finally {
+      financeWritingRef.current = false;
+    }
+  }, [userUid, showToast]);
+
+  useEffect(() => {
+    if (!authReady || !userUid) {
+      financeDocExistsRef.current = false;
+      financePendingRef.current = false;
+      return;
+    }
+    const unsub = subscribeCloudFinance(userUid, {
+      onSnapshot: (exists, remote) => {
+        financeDocExistsRef.current = exists;
+        if (!exists || !remote) return;
+        if (financeWritingRef.current || financePendingRef.current) return;
+        setFinanceData(remote);
+      },
+      onError: () => {
+        showToast('Finance sync temporarily unavailable', 'error');
+      },
+    });
+    const onFlush = () => {
+      if (financePendingRef.current) void flushFinanceSync();
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') onFlush();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onFlush);
+    window.addEventListener('online', onFlush);
+    return () => {
+      unsub();
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onFlush);
+      window.removeEventListener('online', onFlush);
+      if (financeTimerRef.current !== null) {
+        window.clearTimeout(financeTimerRef.current);
+        financeTimerRef.current = null;
+      }
+    };
+  }, [authReady, userUid, flushFinanceSync, showToast]);
+
+  const handleUpdateFinanceDesktop = useCallback(
+    (updater: (prev: FinanceData) => FinanceData) => {
+      setFinanceData((prev) => {
+        const next = updater(prev);
+        financeLatestRef.current = next;
+        saveLocalFinanceCache(next);
+        if (userUid) {
+          financePendingRef.current = true;
+          if (financeTimerRef.current !== null) {
+            window.clearTimeout(financeTimerRef.current);
+          }
+          financeTimerRef.current = window.setTimeout(() => {
+            financeTimerRef.current = null;
+            void flushFinanceSync();
+          }, 1000);
+        }
+        return next;
+      });
+    },
+    [userUid, flushFinanceSync]
+  );
+
+  // Mobile is strictly read-only Overview: view toggles update local UI state only
+  const handleUpdateFinanceMobileViewOnly = useCallback(
+    (updater: (prev: FinanceData) => FinanceData) => {
+      setFinanceData((prev) => {
+        const next = updater(prev);
+        return {
+          ...prev,
+          selectedYear: next.selectedYear,
+          overallBasis: next.overallBasis,
+          summaryMonth: next.summaryMonth,
+        };
+      });
+    },
+    []
+  );
 
   const handleGoogleSignIn = async () => {
     setAuthLoading(true);
@@ -2117,7 +2230,8 @@ export default function App() {
         onSetAppTab={(t) => {
           setAppTab(t);
           if (t === 'calendar') setMobileTab('calendar');
-          else if (mobileTab === 'calendar') setMobileTab('tasks');
+          else if (t === 'finance') setMobileTab('finance');
+          else if (mobileTab !== 'tasks') setMobileTab('tasks');
         }}
         sidebarOpen={data.sidebarOpen}
         onToggleSidebar={() =>
@@ -2153,7 +2267,7 @@ export default function App() {
       <div className="flex-1 flex min-h-0 lg:overflow-hidden">
         {/* Desktop Left Sidebar */}
         <LeftSidebar
-          open={data.sidebarOpen && appTab !== 'calendar'}
+          open={data.sidebarOpen && appTab === 'tracker'}
           workstreams={data.workstreams}
           activeWsIdx={data.wsIdx}
           remindersOpen={data.remindersOpen}
@@ -2180,7 +2294,9 @@ export default function App() {
           {/* Desktop Views */}
           <div
             className={`hidden lg:block mx-auto px-6 pt-5 ${
-              appTab === 'calendar' && !isFiltering ? 'max-w-[1320px]' : 'max-w-[780px]'
+              (appTab === 'calendar' || appTab === 'finance') && !isFiltering
+                ? 'max-w-[1320px]'
+                : 'max-w-[780px]'
             }`}
           >
             {isFiltering ? (
@@ -2199,6 +2315,22 @@ export default function App() {
               />
             ) : appTab === 'calendar' ? (
               calendarNode
+            ) : appTab === 'finance' ? (
+              <FinanceTab
+                data={financeData}
+                isMobile={false}
+                onUpdateData={handleUpdateFinanceDesktop}
+                onNotify={showToast}
+                onConfirmAction={(cfg) =>
+                  setConfirmState({
+                    ...cfg,
+                    onConfirm: () => {
+                      setConfirmState(null);
+                      cfg.onConfirm();
+                    },
+                  })
+                }
+              />
             ) : (
               renderTrackerWorkspace(false)
             )}
@@ -2222,6 +2354,22 @@ export default function App() {
               />
             ) : mobileTab === 'calendar' ? (
               calendarNode
+            ) : mobileTab === 'finance' ? (
+              <FinanceTab
+                data={financeData}
+                isMobile={true}
+                onUpdateData={handleUpdateFinanceMobileViewOnly}
+                onNotify={showToast}
+                onConfirmAction={(cfg) =>
+                  setConfirmState({
+                    ...cfg,
+                    onConfirm: () => {
+                      setConfirmState(null);
+                      cfg.onConfirm();
+                    },
+                  })
+                }
+              />
             ) : (
               renderTrackerWorkspace(true)
             )}
@@ -2265,7 +2413,7 @@ export default function App() {
         activeTab={mobileTab}
         onChangeTab={(t) => {
           setMobileTab(t);
-          setAppTab(t === 'calendar' ? 'calendar' : 'tracker');
+          setAppTab(t === 'calendar' ? 'calendar' : t === 'finance' ? 'finance' : 'tracker');
         }}
       />
 
