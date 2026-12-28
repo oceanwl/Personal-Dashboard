@@ -8,9 +8,9 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
-import { runWorkspaceAssistant } from './server/aiAssistant';
-import { verifyFirebaseBearerToken } from './server/firebaseAuth';
-import type { AssistantHistoryTurn, AssistantWorkspaceSnapshot } from './src/types/assistant';
+import { runWorkspaceAssistant } from './server/aiAssistant.ts';
+import { verifyFirebaseBearerToken } from './server/firebaseAuth.ts';
+import type { AssistantHistoryTurn, AssistantWorkspaceSnapshot } from './src/types/assistant.ts';
 
 interface SyncedThemeConfig {
   mode: string;

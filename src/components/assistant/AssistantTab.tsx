@@ -244,6 +244,11 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
         error?: string;
       };
       if (!resp.ok) {
+        if (resp.status === 405) {
+          throw new Error(
+            'AI Chat requires the full-stack server and cannot run on static-only hosting (HTTP 405).'
+          );
+        }
         throw new Error(body.error || `Assistant request failed (HTTP ${resp.status}).`);
       }
 

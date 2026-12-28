@@ -5,15 +5,15 @@ import type {
   AssistantApiResponse,
   AssistantHistoryTurn,
   AssistantWorkspaceSnapshot,
-} from '../src/types/assistant';
-import type { ExpenseCategory } from '../src/types/expense';
-import type { PriorityLevel, StepColor, TaskStatus } from '../src/types/tracker';
+} from '../src/types/assistant.ts';
+import type { ExpenseCategory } from '../src/types/expense.ts';
+import type { PriorityLevel, StepColor, TaskStatus } from '../src/types/tracker.ts';
 import {
   inferExpenseCategory,
   isValidDateIso,
   isValidExpenseCategory,
   round2,
-} from '../src/utils/expense';
+} from '../src/utils/expense.ts';
 
 const MODEL = 'gemini-helium';
 const EXPENSE_CATEGORY_LIST: ExpenseCategory[] = [

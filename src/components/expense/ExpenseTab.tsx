@@ -74,9 +74,22 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
     setEditingId(null);
   }, [selectedMonth]);
 
-  const parsedAmount = Number(amountInput);
+  const normalizeAmountText = (raw: string) => raw.trim().replace(/,/g, '.');
+  const parsedAmount = Number(normalizeAmountText(amountInput));
   const isNegativeIncome =
-    amountInput.trim() !== '' && Number.isFinite(parsedAmount) && parsedAmount < 0;
+    amountInput.trim().startsWith('-') ||
+    (amountInput.trim() !== '' && Number.isFinite(parsedAmount) && parsedAmount < 0);
+
+  const toggleSign = (val: string, setter: (next: string) => void) => {
+    const trimmed = val.trim();
+    if (trimmed.startsWith('-')) {
+      setter(trimmed.slice(1));
+    } else if (trimmed.startsWith('+')) {
+      setter(`-${trimmed.slice(1)}`);
+    } else {
+      setter(`-${trimmed}`);
+    }
+  };
 
   const handleMonthChange = (nextMonth: string) => {
     onUpdateData((prev) => ({
@@ -98,8 +111,9 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
       onNotify('Please select a valid date.', 'error');
       return;
     }
-    const rawNum = Number(amountInput.trim());
-    if (!amountInput.trim() || !Number.isFinite(rawNum) || rawNum === 0) {
+    const normalizedAmt = normalizeAmountText(amountInput);
+    const rawNum = Number(normalizedAmt);
+    if (!normalizedAmt || !Number.isFinite(rawNum) || rawNum === 0) {
       onNotify('Enter a non-zero SGD amount (negative for income).', 'error');
       return;
     }
@@ -154,8 +168,9 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
 
   const saveEdit = () => {
     if (!editingId) return;
-    const rawNum = Number(editAmount.trim());
-    if (!editAmount.trim() || !Number.isFinite(rawNum) || rawNum === 0) {
+    const normalizedEditAmt = normalizeAmountText(editAmount);
+    const rawNum = Number(normalizedEditAmt);
+    if (!normalizedEditAmt || !Number.isFinite(rawNum) || rawNum === 0) {
       onNotify('Amount must be a non-zero number.', 'error');
       return;
     }
@@ -203,7 +218,10 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
   };
 
   const editIsNegative =
-    editAmount.trim() !== '' && Number.isFinite(Number(editAmount)) && Number(editAmount) < 0;
+    editAmount.trim().startsWith('-') ||
+    (editAmount.trim() !== '' &&
+      Number.isFinite(Number(normalizeAmountText(editAmount))) &&
+      Number(normalizeAmountText(editAmount)) < 0);
 
   return (
     <div className="flex flex-col gap-4 max-w-[820px] mx-auto pb-4">
@@ -284,22 +302,43 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
           </label>
 
           {/* Amount in SGD */}
-          <label className="sm:col-span-4 flex flex-col gap-1">
-            <span className="text-[11px] font-semibold text-[var(--muted)]">
+          <div className="sm:col-span-4 flex flex-col gap-1">
+            <label
+              htmlFor="exp-amount-input"
+              className="text-[11px] font-semibold text-[var(--muted)]"
+            >
               Amount (SGD)
-            </span>
-            <input
-              type="number"
-              step="0.01"
-              inputMode="decimal"
-              value={amountInput}
-              onChange={(e) => setAmountInput(e.target.value)}
-              placeholder="e.g. 12.50 or -50"
-              required
-              className="h-10 px-3 rounded-[10px] border border-[var(--border)] bg-[var(--input-bg)] text-[var(--text)] text-[13px] font-mono-num outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--a-dim)] transition-colors"
-              style={isNegativeIncome ? { color: 'var(--exp-pos)', fontWeight: 700 } : undefined}
-            />
-          </label>
+            </label>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => toggleSign(amountInput, setAmountInput)}
+                aria-label={isNegativeIncome ? 'Switch to spending (+)' : 'Switch to income (-)'}
+                title={isNegativeIncome ? 'Negative income offset (tap for spending)' : 'Tap to enter negative income'}
+                className={`h-10 w-10 rounded-[10px] border text-sm font-mono-num font-bold shrink-0 flex items-center justify-center cursor-pointer transition-colors ${
+                  isNegativeIncome
+                    ? 'border-[var(--exp-pos)] bg-[var(--exp-pos)]/15 text-[var(--exp-pos)]'
+                    : 'border-[var(--border)] bg-[var(--s2)] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--s3)]'
+                }`}
+              >
+                {isNegativeIncome ? '−' : '+/−'}
+              </button>
+              <input
+                id="exp-amount-input"
+                type="text"
+                inputMode="text"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                value={amountInput}
+                onChange={(e) => setAmountInput(e.target.value)}
+                placeholder="e.g. 12.50 or -50"
+                required
+                className="flex-1 min-w-0 h-10 px-3 rounded-[10px] border border-[var(--border)] bg-[var(--input-bg)] text-[var(--text)] text-[13px] font-mono-num outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--a-dim)] transition-colors"
+                style={isNegativeIncome ? { color: 'var(--exp-pos)', fontWeight: 700 } : undefined}
+              />
+            </div>
+          </div>
 
           {/* Category */}
           <label className="sm:col-span-4 flex flex-col gap-1">
@@ -394,15 +433,32 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
                         aria-label="Edit date"
                         className="sm:col-span-3 h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-[var(--text)] text-xs font-mono-num outline-none focus:border-[var(--accent)]"
                       />
-                      <input
-                        type="number"
-                        step="0.01"
-                        inputMode="decimal"
-                        value={editAmount}
-                        onChange={(e) => setEditAmount(e.target.value)}
-                        aria-label="Edit amount in SGD"
-                        className="sm:col-span-2 h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-[var(--text)] text-xs font-mono-num outline-none focus:border-[var(--accent)]"
-                      />
+                      <div className="sm:col-span-3 flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleSign(editAmount, setEditAmount)}
+                          aria-label={editIsNegative ? 'Switch to spending (+)' : 'Switch to income (-)'}
+                          className={`h-9 w-8 rounded-lg border text-xs font-mono-num font-bold shrink-0 flex items-center justify-center cursor-pointer transition-colors ${
+                            editIsNegative
+                              ? 'border-[var(--exp-pos)] bg-[var(--exp-pos)]/15 text-[var(--exp-pos)]'
+                              : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--text)]'
+                          }`}
+                        >
+                          {editIsNegative ? '−' : '+/−'}
+                        </button>
+                        <input
+                          type="text"
+                          inputMode="text"
+                          autoComplete="off"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          value={editAmount}
+                          onChange={(e) => setEditAmount(e.target.value)}
+                          aria-label="Edit amount in SGD"
+                          className="flex-1 min-w-0 h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-[var(--text)] text-xs font-mono-num outline-none focus:border-[var(--accent)]"
+                          style={editIsNegative ? { color: 'var(--exp-pos)', fontWeight: 700 } : undefined}
+                        />
+                      </div>
                       {editIsNegative ? (
                         <div
                           className="sm:col-span-3 h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--s3)] flex items-center text-xs font-semibold"
@@ -430,7 +486,7 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
                         onChange={(e) => setEditRemark(e.target.value)}
                         aria-label="Edit remarks"
                         placeholder="Remarks"
-                        className="sm:col-span-4 h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-[var(--text)] text-xs outline-none focus:border-[var(--accent)]"
+                        className="sm:col-span-3 h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-[var(--text)] text-xs outline-none focus:border-[var(--accent)]"
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
