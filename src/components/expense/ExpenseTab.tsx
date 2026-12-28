@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
+  Loader2,
   Pencil,
   Plus,
   Receipt,
@@ -28,6 +30,7 @@ import { ExpenseDonutChart } from './ExpenseDonutChart';
 
 interface ExpenseTabProps {
   data: ExpenseData;
+  getAuthToken: () => Promise<string | null>;
   onUpdateData: (updater: (prev: ExpenseData) => ExpenseData) => void;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
   onConfirmAction: (cfg: {
@@ -39,8 +42,54 @@ interface ExpenseTabProps {
   }) => void;
 }
 
+async function prepareReceiptImage(file: File): Promise<{ imageBase64: string; mimeType: string }> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Unable to decode image'));
+      el.src = objectUrl;
+    });
+    const maxDim = 1600;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+    const height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(img, 0, 0, width, height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      const base64 = dataUrl.split(',')[1] || '';
+      if (base64) {
+        return { imageBase64: base64, mimeType: 'image/jpeg' };
+      }
+    }
+  } catch {
+    // Fallback to raw file data URL if browser cannot decode into canvas (e.g. HEIC on non-Safari)
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(new Error('Unable to read receipt file'));
+    reader.readAsDataURL(file);
+  });
+  const commaIdx = rawDataUrl.indexOf(',');
+  const base64 = commaIdx >= 0 ? rawDataUrl.slice(commaIdx + 1) : '';
+  return {
+    imageBase64: base64,
+    mimeType: file.type || 'image/jpeg',
+  };
+}
+
 export const ExpenseTab: React.FC<ExpenseTabProps> = ({
   data,
+  getAuthToken,
   onUpdateData,
   onNotify,
   onConfirmAction,
@@ -61,6 +110,8 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
   const [remarkInput, setRemarkInput] = useState('');
   const [categoryInput, setCategoryInput] = useState<ExpenseCategory>('Others');
   const [categoryTouched, setCategoryTouched] = useState(false);
+  const [scanningReceipt, setScanningReceipt] = useState(false);
+  const receiptInputRef = useRef<HTMLInputElement | null>(null);
 
   // Inline edit state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -88,6 +139,85 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
       setter(`-${trimmed.slice(1)}`);
     } else {
       setter(`-${trimmed}`);
+    }
+  };
+
+  const handleReceiptFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || scanningReceipt) return;
+
+    setScanningReceipt(true);
+    try {
+      const token = await getAuthToken();
+      if (!token) {
+        onNotify('Please sign in to scan receipt photos.', 'error');
+        return;
+      }
+
+      const { imageBase64, mimeType } = await prepareReceiptImage(file);
+      if (!imageBase64) {
+        throw new Error('Could not read the selected photo.');
+      }
+
+      const resp = await fetch('/api/receipt-scan', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ imageBase64, mimeType }),
+      });
+
+      const body = (await resp.json().catch(() => ({}))) as {
+        amount?: number | null;
+        remark?: string;
+        date?: string | null;
+        category?: ExpenseCategory;
+        error?: string;
+      };
+
+      if (!resp.ok) {
+        if (resp.status === 405) {
+          throw new Error(
+            'Receipt scanning requires the full-stack server and cannot run on static-only hosting.'
+          );
+        }
+        throw new Error(body.error || `Receipt scan failed (HTTP ${resp.status}).`);
+      }
+
+      const hasAmount = typeof body.amount === 'number' && Number.isFinite(body.amount) && body.amount !== 0;
+      const suggestedRemark = typeof body.remark === 'string' ? body.remark.trim() : '';
+
+      if (hasAmount) {
+        setAmountInput(String(body.amount));
+      }
+      if (suggestedRemark) {
+        setRemarkInput(suggestedRemark);
+        const inferred = inferExpenseCategory(suggestedRemark);
+        setCategoryTouched(false);
+        setCategoryInput(
+          inferred !== 'Others'
+            ? inferred
+            : body.category || 'Others'
+        );
+      } else if (body.category) {
+        setCategoryTouched(false);
+        setCategoryInput(body.category);
+      }
+
+      if (hasAmount || suggestedRemark) {
+        onNotify('Receipt scanned — review suggested amount & remarks', 'success');
+      } else {
+        onNotify('Could not read receipt total or merchant clearly. Please enter manually.', 'error');
+      }
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Unable to scan receipt photo.',
+        'error'
+      );
+    } finally {
+      setScanningReceipt(false);
     }
   };
 
@@ -283,9 +413,31 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
           <h2 className="font-display text-xs font-extrabold uppercase tracking-[0.06em] text-[var(--muted)]">
             Add Entry
           </h2>
-          <span className="text-[11px] text-[var(--muted)]">
-            Use negative amount for income / refund
-          </span>
+          <div className="flex items-center">
+            <input
+              ref={receiptInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={(e) => void handleReceiptFileChange(e)}
+              className="hidden"
+              aria-hidden="true"
+            />
+            <button
+              type="button"
+              onClick={() => receiptInputRef.current?.click()}
+              disabled={scanningReceipt}
+              aria-label="Scan receipt with camera"
+              title="Scan receipt photo to suggest amount and remarks"
+              className="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--s2)] hover:bg-[var(--s3)] hover:border-[var(--bh)] text-[var(--muted)] hover:text-[var(--text)] disabled:opacity-60 flex items-center justify-center cursor-pointer transition-colors"
+            >
+              {scanningReceipt ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
+              ) : (
+                <Camera className="w-4 h-4" />
+              )}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">

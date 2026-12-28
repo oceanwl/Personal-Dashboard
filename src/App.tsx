@@ -2308,6 +2308,7 @@ export default function App() {
             ) : appTab === 'expense' ? (
               <ExpenseTab
                 data={expenseData}
+                getAuthToken={async () => (user ? user.getIdToken() : null)}
                 onUpdateData={handleUpdateExpenses}
                 onNotify={showToast}
                 onConfirmAction={(cfg) =>
@@ -2356,6 +2357,7 @@ export default function App() {
             ) : mobileTab === 'expense' ? (
               <ExpenseTab
                 data={expenseData}
+                getAuthToken={async () => (user ? user.getIdToken() : null)}
                 onUpdateData={handleUpdateExpenses}
                 onNotify={showToast}
                 onConfirmAction={(cfg) =>

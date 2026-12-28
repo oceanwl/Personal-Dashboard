@@ -8,7 +8,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
-import { runWorkspaceAssistant } from './server/aiAssistant.ts';
+import { analyzeReceiptImage, runWorkspaceAssistant } from './server/aiAssistant.ts';
 import { verifyFirebaseBearerToken } from './server/firebaseAuth.ts';
 import type { AssistantHistoryTurn, AssistantWorkspaceSnapshot } from './src/types/assistant.ts';
 
@@ -507,6 +507,65 @@ async function main() {
       const message =
         err instanceof Error ? err.message : 'Unable to process your request right now.';
       console.error('Assistant route error:', message);
+      res.status(502).json({ error: message });
+    }
+  });
+
+  const ALLOWED_RECEIPT_MIME_TYPES = new Set([
+    'image/jpeg',
+    'image/jpg',
+    'image/png',
+    'image/webp',
+    'image/heic',
+    'image/heif',
+  ]);
+
+  app.post('/api/receipt-scan', async (req: Request, res: Response) => {
+    try {
+      const verifiedUser = await verifyFirebaseBearerToken(req.headers.authorization);
+      if (!verifiedUser) {
+        res.status(401).json({ error: 'Please sign in to scan receipts.' });
+        return;
+      }
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'AI service key is not configured on the server yet.',
+        });
+        return;
+      }
+
+      if (!isPlainObject(req.body)) {
+        res.status(400).json({ error: 'Invalid receipt scan payload.' });
+        return;
+      }
+
+      const rawBase64 = typeof req.body.imageBase64 === 'string' ? req.body.imageBase64.trim() : '';
+      const cleanedBase64 = rawBase64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+      if (!cleanedBase64 || cleanedBase64.length > 8_500_000) {
+        res.status(400).json({ error: 'Receipt image is missing or exceeds maximum size.' });
+        return;
+      }
+
+      const rawMime =
+        typeof req.body.mimeType === 'string' ? req.body.mimeType.trim().toLowerCase() : 'image/jpeg';
+      const normalizedMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+      if (!ALLOWED_RECEIPT_MIME_TYPES.has(rawMime)) {
+        res.status(400).json({ error: 'Unsupported receipt image format.' });
+        return;
+      }
+
+      const result = await analyzeReceiptImage({
+        imageBase64: cleanedBase64,
+        mimeType: normalizedMime,
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(result);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to read receipt photo right now.';
+      console.error('Receipt scan route error:', message);
       res.status(502).json({ error: message });
     }
   });

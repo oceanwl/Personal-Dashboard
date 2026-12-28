@@ -1364,3 +1364,104 @@ Your job:
     actions,
   };
 }
+
+export interface ReceiptScanResult {
+  amount: number | null;
+  remark: string;
+  date: string | null;
+  category: ExpenseCategory;
+}
+
+export async function analyzeReceiptImage(params: {
+  imageBase64: string;
+  mimeType: string;
+}): Promise<ReceiptScanResult> {
+  const ai = getAiClient();
+  const { imageBase64, mimeType } = params;
+
+  const interaction = await ai.interactions.create({
+    model: MODEL,
+    system_instruction: `You extract daily expense details from receipt photos in Singapore (SGD) or converted/printed totals.
+Rules:
+- amount: Extract the final grand total paid (after GST/service charge/discounts). Use a positive number for spending, or negative only if the document is clearly a refund/credit/rebate receipt. Return 0 if no total is readable.
+- remark: Concise 2-6 word merchant and/or purchase description (e.g., "FairPrice groceries", "Ya Kun kaya toast", "Grab ride", "Guardian pharmacy").
+- date: Transaction date formatted strictly as YYYY-MM-DD if clearly visible, otherwise empty string "".
+- category: Pick the closest match from ${EXPENSE_CATEGORY_LIST.join(', ')}.`,
+    input: [
+      {
+        type: 'image',
+        mime_type: mimeType,
+        data: imageBase64,
+      },
+      {
+        type: 'text',
+        text: 'Read this receipt and extract the final amount, a concise remark, date (YYYY-MM-DD if visible), and category.',
+      },
+    ],
+    generation_config: { thinking_level: 'low' },
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          amount: {
+            type: 'number',
+            description: 'Final receipt total in SGD (positive spending, negative refund, 0 if unreadable).',
+          },
+          remark: {
+            type: 'string',
+            description: 'Concise merchant and/or item summary for remarks.',
+          },
+          date: {
+            type: 'string',
+            description: 'YYYY-MM-DD date if printed on receipt, else empty string.',
+          },
+          category: {
+            type: 'string',
+            enum: EXPENSE_CATEGORY_LIST,
+          },
+        },
+        required: ['amount', 'remark', 'date', 'category'],
+      },
+    },
+    store: false,
+  } as unknown as Parameters<GoogleGenAI['interactions']['create']>[0]);
+
+  const rawText = (interaction as unknown as { output_text?: string }).output_text?.trim() || '{}';
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = JSON.parse(rawText) as Record<string, unknown>;
+  } catch {
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      try {
+        parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+      } catch {
+        parsed = {};
+      }
+    }
+  }
+
+  const parsedAmount = parseSgdAmount(parsed.amount);
+  const remark = asStr(parsed.remark).trim().slice(0, 120);
+  const rawDate = asStr(parsed.date).trim();
+  const date = isValidDateIso(rawDate) ? rawDate : null;
+  const rawCat = asStr(parsed.category).trim();
+  const inferred = inferExpenseCategory(remark);
+  const category: ExpenseCategory =
+    parsedAmount !== null && parsedAmount < 0
+      ? 'Others'
+      : inferred !== 'Others'
+        ? inferred
+        : isValidExpenseCategory(rawCat)
+          ? rawCat
+          : 'Others';
+
+  return {
+    amount: parsedAmount,
+    remark,
+    date,
+    category,
+  };
+}
