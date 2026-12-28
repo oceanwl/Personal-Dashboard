@@ -8,6 +8,9 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
+import { runWorkspaceAssistant } from './server/aiAssistant';
+import { verifyFirebaseBearerToken } from './server/firebaseAuth';
+import type { AssistantHistoryTurn, AssistantWorkspaceSnapshot } from './src/types/assistant';
 
 interface SyncedThemeConfig {
   mode: string;
@@ -442,6 +445,68 @@ async function main() {
       res.send(payload);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to fetch external calendar';
+      res.status(502).json({ error: message });
+    }
+  });
+
+  app.post('/api/assistant', async (req: Request, res: Response) => {
+    try {
+      const verifiedUser = await verifyFirebaseBearerToken(req.headers.authorization);
+      if (!verifiedUser) {
+        res.status(401).json({ error: 'Please sign in to use the AI assistant.' });
+        return;
+      }
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'AI service key is not configured on the server yet.',
+        });
+        return;
+      }
+
+      if (!isPlainObject(req.body)) {
+        res.status(400).json({ error: 'Invalid assistant request payload.' });
+        return;
+      }
+
+      const rawMessage = typeof req.body.message === 'string' ? req.body.message.trim() : '';
+      if (!rawMessage || rawMessage.length > 4000) {
+        res.status(400).json({ error: 'Message must be between 1 and 4000 characters.' });
+        return;
+      }
+
+      const rawHistory = Array.isArray(req.body.history) ? req.body.history : [];
+      const history: AssistantHistoryTurn[] = rawHistory
+        .slice(-10)
+        .filter(
+          (item): item is AssistantHistoryTurn =>
+            isPlainObject(item) &&
+            (item.role === 'user' || item.role === 'assistant') &&
+            typeof item.text === 'string'
+        )
+        .map((item) => ({
+          role: item.role,
+          text: item.text.slice(0, 1200),
+        }));
+
+      const rawSnapshot = stripUnsafeKeys(req.body.snapshot);
+      if (!isPlainObject(rawSnapshot) || !Array.isArray(rawSnapshot.workstreams) || !isPlainObject(rawSnapshot.expenses)) {
+        res.status(400).json({ error: 'Valid workspace snapshot is required.' });
+        return;
+      }
+
+      const result = await runWorkspaceAssistant({
+        message: rawMessage,
+        history,
+        snapshot: rawSnapshot as unknown as AssistantWorkspaceSnapshot,
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(result);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to process your request right now.';
+      console.error('Assistant route error:', message);
       res.status(502).json({ error: message });
     }
   });

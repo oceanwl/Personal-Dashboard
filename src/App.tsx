@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Plus } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import { AssistantTab } from './components/assistant/AssistantTab';
 import { SignInScreen, WorkspaceSetupScreen } from './components/AuthGate';
 import { CalendarSettingsModal } from './components/CalendarSettingsModal';
 import { CalendarTab } from './components/CalendarTab';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { ExpenseTab } from './components/expense/ExpenseTab';
 import { FilterBar } from './components/FilterBar';
-import { FinanceTab } from './components/finance/FinanceTab';
 import { LeftSidebar } from './components/LeftSidebar';
 import { MobileNav } from './components/MobileNav';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -27,13 +28,13 @@ import {
   type CloudSyncBaseline,
   type CloudWorkspaceSnapshot,
 } from './services/cloudSync';
-import { auth, signInWithGoogle, signOutUser } from './services/firebase';
 import {
-  loadLocalFinanceCache,
-  saveCloudFinance,
-  saveLocalFinanceCache,
-  subscribeCloudFinance,
-} from './services/financeSync';
+  loadLocalExpenseCache,
+  saveCloudExpenses,
+  saveLocalExpenseCache,
+  subscribeCloudExpenses,
+} from './services/expenseSync';
+import { auth, signInWithGoogle, signOutUser } from './services/firebase';
 import {
   EMPTY_TRACKER_DATA,
   extractSyncedPayload,
@@ -46,7 +47,7 @@ import {
   saveThemePrefsSync,
   type SyncedWorkspacePayload,
 } from './services/storage';
-import type { FinanceData } from './types/finance';
+import type { ExpenseData } from './types/expense';
 import type {
   AccentKey,
   AppTab,
@@ -103,15 +104,15 @@ export default function App() {
   const [appTab, setAppTab] = useState<AppTab>('tracker');
   const [mobileTab, setMobileTab] = useState<MobileTab>('tasks');
 
-  const [financeData, setFinanceData] = useState<FinanceData>(() =>
-    loadLocalFinanceCache()
+  const [expenseData, setExpenseData] = useState<ExpenseData>(() =>
+    loadLocalExpenseCache()
   );
-  const financeDocExistsRef = useRef(false);
-  const financeLatestRef = useRef<FinanceData>(financeData);
-  const financePendingRef = useRef(false);
-  const financeWritingRef = useRef(false);
-  const financeTimerRef = useRef<number | null>(null);
-  financeLatestRef.current = financeData;
+  const expenseDocExistsRef = useRef(false);
+  const expenseLatestRef = useRef<ExpenseData>(expenseData);
+  const expensePendingRef = useRef(false);
+  const expenseWritingRef = useRef(false);
+  const expenseTimerRef = useRef<number | null>(null);
+  expenseLatestRef.current = expenseData;
 
   const nowInit = useMemo(() => new Date(), []);
   const [calYear, setCalYear] = useState(() => nowInit.getFullYear());
@@ -376,44 +377,44 @@ export default function App() {
     };
   }, [authReady, userUid, applyCloudSnapshot, flushCloudSync, showToast]);
 
-  const flushFinanceSync = useCallback(async () => {
-    if (!userUid || financeWritingRef.current || !financePendingRef.current) return;
-    if (financeTimerRef.current !== null) {
-      window.clearTimeout(financeTimerRef.current);
-      financeTimerRef.current = null;
+  const flushExpenseSync = useCallback(async () => {
+    if (!userUid || expenseWritingRef.current || !expensePendingRef.current) return;
+    if (expenseTimerRef.current !== null) {
+      window.clearTimeout(expenseTimerRef.current);
+      expenseTimerRef.current = null;
     }
-    financePendingRef.current = false;
-    financeWritingRef.current = true;
+    expensePendingRef.current = false;
+    expenseWritingRef.current = true;
     try {
-      await saveCloudFinance(userUid, financeLatestRef.current, financeDocExistsRef.current);
-      financeDocExistsRef.current = true;
+      await saveCloudExpenses(userUid, expenseLatestRef.current, expenseDocExistsRef.current);
+      expenseDocExistsRef.current = true;
     } catch {
-      financePendingRef.current = true;
-      showToast('Failed to save finance changes', 'error');
+      expensePendingRef.current = true;
+      showToast('Failed to save expense changes', 'error');
     } finally {
-      financeWritingRef.current = false;
+      expenseWritingRef.current = false;
     }
   }, [userUid, showToast]);
 
   useEffect(() => {
     if (!authReady || !userUid) {
-      financeDocExistsRef.current = false;
-      financePendingRef.current = false;
+      expenseDocExistsRef.current = false;
+      expensePendingRef.current = false;
       return;
     }
-    const unsub = subscribeCloudFinance(userUid, {
+    const unsub = subscribeCloudExpenses(userUid, {
       onSnapshot: (exists, remote) => {
-        financeDocExistsRef.current = exists;
+        expenseDocExistsRef.current = exists;
         if (!exists || !remote) return;
-        if (financeWritingRef.current || financePendingRef.current) return;
-        setFinanceData(remote);
+        if (expenseWritingRef.current || expensePendingRef.current) return;
+        setExpenseData(remote);
       },
       onError: () => {
-        showToast('Finance sync temporarily unavailable', 'error');
+        showToast('Expense sync temporarily unavailable', 'error');
       },
     });
     const onFlush = () => {
-      if (financePendingRef.current) void flushFinanceSync();
+      if (expensePendingRef.current) void flushExpenseSync();
     };
     const onVis = () => {
       if (document.visibilityState === 'hidden') onFlush();
@@ -426,49 +427,33 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pagehide', onFlush);
       window.removeEventListener('online', onFlush);
-      if (financeTimerRef.current !== null) {
-        window.clearTimeout(financeTimerRef.current);
-        financeTimerRef.current = null;
+      if (expenseTimerRef.current !== null) {
+        window.clearTimeout(expenseTimerRef.current);
+        expenseTimerRef.current = null;
       }
     };
-  }, [authReady, userUid, flushFinanceSync, showToast]);
+  }, [authReady, userUid, flushExpenseSync, showToast]);
 
-  const handleUpdateFinanceDesktop = useCallback(
-    (updater: (prev: FinanceData) => FinanceData) => {
-      setFinanceData((prev) => {
+  const handleUpdateExpenses = useCallback(
+    (updater: (prev: ExpenseData) => ExpenseData) => {
+      setExpenseData((prev) => {
         const next = updater(prev);
-        financeLatestRef.current = next;
-        saveLocalFinanceCache(next);
+        expenseLatestRef.current = next;
+        saveLocalExpenseCache(next);
         if (userUid) {
-          financePendingRef.current = true;
-          if (financeTimerRef.current !== null) {
-            window.clearTimeout(financeTimerRef.current);
+          expensePendingRef.current = true;
+          if (expenseTimerRef.current !== null) {
+            window.clearTimeout(expenseTimerRef.current);
           }
-          financeTimerRef.current = window.setTimeout(() => {
-            financeTimerRef.current = null;
-            void flushFinanceSync();
-          }, 1000);
+          expenseTimerRef.current = window.setTimeout(() => {
+            expenseTimerRef.current = null;
+            void flushExpenseSync();
+          }, 800);
         }
         return next;
       });
     },
-    [userUid, flushFinanceSync]
-  );
-
-  // Mobile is strictly read-only Overview: view toggles update local UI state only
-  const handleUpdateFinanceMobileViewOnly = useCallback(
-    (updater: (prev: FinanceData) => FinanceData) => {
-      setFinanceData((prev) => {
-        const next = updater(prev);
-        return {
-          ...prev,
-          selectedYear: next.selectedYear,
-          overallBasis: next.overallBasis,
-          summaryMonth: next.summaryMonth,
-        };
-      });
-    },
-    []
+    [userUid, flushExpenseSync]
   );
 
   const handleGoogleSignIn = async () => {
@@ -2187,7 +2172,7 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] text-[var(--muted)] text-sm">
-        Loading Personal Dashboard…
+        Loading Productivity Tools…
       </div>
     );
   }
@@ -2230,7 +2215,8 @@ export default function App() {
         onSetAppTab={(t) => {
           setAppTab(t);
           if (t === 'calendar') setMobileTab('calendar');
-          else if (t === 'finance') setMobileTab('finance');
+          else if (t === 'expense') setMobileTab('expense');
+          else if (t === 'assistant') setMobileTab('assistant');
           else if (mobileTab !== 'tasks') setMobileTab('tasks');
         }}
         sidebarOpen={data.sidebarOpen}
@@ -2294,9 +2280,13 @@ export default function App() {
           {/* Desktop Views */}
           <div
             className={`hidden lg:block mx-auto px-6 pt-5 ${
-              (appTab === 'calendar' || appTab === 'finance') && !isFiltering
+              appTab === 'calendar' && !isFiltering
                 ? 'max-w-[1320px]'
-                : 'max-w-[780px]'
+                : appTab === 'assistant' && !isFiltering
+                  ? 'max-w-[1000px]'
+                  : appTab === 'expense' && !isFiltering
+                    ? 'max-w-[900px]'
+                    : 'max-w-[780px]'
             }`}
           >
             {isFiltering ? (
@@ -2315,11 +2305,10 @@ export default function App() {
               />
             ) : appTab === 'calendar' ? (
               calendarNode
-            ) : appTab === 'finance' ? (
-              <FinanceTab
-                data={financeData}
-                isMobile={false}
-                onUpdateData={handleUpdateFinanceDesktop}
+            ) : appTab === 'expense' ? (
+              <ExpenseTab
+                data={expenseData}
+                onUpdateData={handleUpdateExpenses}
                 onNotify={showToast}
                 onConfirmAction={(cfg) =>
                   setConfirmState({
@@ -2330,6 +2319,16 @@ export default function App() {
                     },
                   })
                 }
+              />
+            ) : appTab === 'assistant' ? (
+              <AssistantTab
+                trackerData={data}
+                expenseData={expenseData}
+                userUid={userUid}
+                getAuthToken={async () => (user ? user.getIdToken() : null)}
+                onCommitTracker={(next) => setData(next)}
+                onCommitExpenses={(next) => handleUpdateExpenses(() => next)}
+                onNotify={showToast}
               />
             ) : (
               renderTrackerWorkspace(false)
@@ -2354,11 +2353,10 @@ export default function App() {
               />
             ) : mobileTab === 'calendar' ? (
               calendarNode
-            ) : mobileTab === 'finance' ? (
-              <FinanceTab
-                data={financeData}
-                isMobile={true}
-                onUpdateData={handleUpdateFinanceMobileViewOnly}
+            ) : mobileTab === 'expense' ? (
+              <ExpenseTab
+                data={expenseData}
+                onUpdateData={handleUpdateExpenses}
                 onNotify={showToast}
                 onConfirmAction={(cfg) =>
                   setConfirmState({
@@ -2369,6 +2367,16 @@ export default function App() {
                     },
                   })
                 }
+              />
+            ) : mobileTab === 'assistant' ? (
+              <AssistantTab
+                trackerData={data}
+                expenseData={expenseData}
+                userUid={userUid}
+                getAuthToken={async () => (user ? user.getIdToken() : null)}
+                onCommitTracker={(next) => setData(next)}
+                onCommitExpenses={(next) => handleUpdateExpenses(() => next)}
+                onNotify={showToast}
               />
             ) : (
               renderTrackerWorkspace(true)
@@ -2413,7 +2421,15 @@ export default function App() {
         activeTab={mobileTab}
         onChangeTab={(t) => {
           setMobileTab(t);
-          setAppTab(t === 'calendar' ? 'calendar' : t === 'finance' ? 'finance' : 'tracker');
+          setAppTab(
+            t === 'calendar'
+              ? 'calendar'
+              : t === 'expense'
+                ? 'expense'
+                : t === 'assistant'
+                  ? 'assistant'
+                  : 'tracker'
+          );
         }}
       />
 

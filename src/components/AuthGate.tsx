@@ -27,7 +27,7 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
           </div>
           <div>
             <h1 className="font-display text-lg font-bold tracking-tight leading-tight">
-              Personal Dashboard
+              Productivity Tools
             </h1>
             <p className="text-xs text-[var(--muted)]">Cloud-synced workspace</p>
           </div>

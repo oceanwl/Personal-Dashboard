@@ -130,27 +130,19 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidFinanceLedger(data, userId) {
+    function isValidExpenseLedger(data, userId) {
       return data.keys().hasAll([
-          'ownerId', 'schemaVersion', 'selectedYear', 'cutoffMonth',
-          'overallBasis', 'summaryMonth', 'isDemoData', 'schema', 'years',
-          'createdAt', 'updatedAt'
+          'ownerId', 'selectedMonth', 'entries', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'schemaVersion', 'selectedYear', 'cutoffMonth',
-          'overallBasis', 'summaryMonth', 'isDemoData', 'schema', 'years',
-          'createdAt', 'updatedAt'
+          'ownerId', 'selectedMonth', 'entries', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
-        && data.schemaVersion is number && data.schemaVersion >= 1 && data.schemaVersion <= 20
-        && data.selectedYear is number && data.selectedYear >= 2000 && data.selectedYear <= 2100
-        && data.cutoffMonth is number && data.cutoffMonth >= 0 && data.cutoffMonth <= 11
-        && data.overallBasis in ['accumulated', 'ytd_only', 'monthly']
-        && data.summaryMonth is number && data.summaryMonth >= 0 && data.summaryMonth <= 11
-        && data.isDemoData is bool
-        && data.schema is list && data.schema.size() <= 60
-        && (data.schema.size() == 0 || data.schema[0] is map)
-        && data.years is map && data.years.size() <= 25
+        && data.selectedMonth is string
+        && data.selectedMonth.size() == 7
+        && data.selectedMonth.matches('^\\d{4}-(0[1-9]|1[0-2])$')
+        && data.entries is list && data.entries.size() <= 1500
+        && (data.entries.size() == 0 || data.entries[0] is map)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -284,8 +276,8 @@ service cloud.firestore {
         && existing().ownerId == request.auth.uid;
     }
 
-    // ── /users/{userId}/finance/{docId} ───────────────────────────────────────
-    match /users/{userId}/finance/{docId} {
+    // ── /users/{userId}/expenses/{docId} ──────────────────────────────────────
+    match /users/{userId}/expenses/{docId} {
       allow get: if isValidId(userId) && isValidId(docId)
         && isOwner(userId)
         && (resource == null || existing().ownerId == request.auth.uid);
@@ -295,20 +287,19 @@ service cloud.firestore {
 
       allow create: if isValidId(userId) && isValidId(docId)
         && isOwner(userId)
-        && isValidFinanceLedger(incoming(), userId)
+        && isValidExpenseLedger(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isValidId(userId) && isValidId(docId)
         && isOwner(userId)
-        && isValidFinanceLedger(incoming(), userId)
+        && isValidExpenseLedger(incoming(), userId)
         && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'schemaVersion', 'selectedYear', 'cutoffMonth', 'overallBasis',
-          'summaryMonth', 'isDemoData', 'schema', 'years', 'updatedAt'
+          'selectedMonth', 'entries', 'updatedAt'
         ]);
 
       allow delete: if isValidId(userId) && isValidId(docId)

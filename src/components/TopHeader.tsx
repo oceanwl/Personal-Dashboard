@@ -9,12 +9,13 @@ import {
   Menu,
   MoreVertical,
   Palette,
+  Receipt,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Undo2,
   Upload,
-  Wallet,
   X,
 } from 'lucide-react';
 import type {
@@ -119,7 +120,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               <LayoutGrid className="w-3.5 h-3.5" />
             </div>
             <span className="font-display text-[14px] font-bold tracking-tight truncate">
-              Personal Dashboard
+              Productivity Tools
             </span>
           </div>
 
@@ -150,15 +151,27 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onSetAppTab('finance')}
+              onClick={() => onSetAppTab('expense')}
               className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
-                appTab === 'finance'
+                appTab === 'expense'
                   ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--sh)]'
                   : 'text-[var(--muted)] hover:text-[var(--text)]'
               }`}
             >
-              <Wallet className="w-3.5 h-3.5" />
-              Finance
+              <Receipt className="w-3.5 h-3.5" />
+              Expense
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetAppTab('assistant')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
+                appTab === 'assistant'
+                  ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--sh)]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              AI
             </button>
           </div>
         </div>
