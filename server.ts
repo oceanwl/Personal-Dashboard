@@ -8,6 +8,8 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
+import { runAssistantTurn } from './server/aiAssistant.ts';
+import { verifyFirebaseIdToken } from './server/firebaseAuth.ts';
 
 interface SyncedThemeConfig {
   mode: string;
@@ -258,6 +260,32 @@ async function main() {
   app.use(express.json({ limit: '12mb' }));
   app.use(express.text({ type: 'text/plain', limit: '12mb' }));
 
+  const allowedOrigins = new Set(
+    (process.env.ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((o) => o.trim().replace(/\/+$/, ''))
+      .filter(Boolean)
+  );
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const rawOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    const cleanOrigin = rawOrigin.replace(/\/+$/, '');
+    const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cleanOrigin);
+    if (cleanOrigin && (allowedOrigins.has(cleanOrigin) || isLocalOrigin)) {
+      res.setHeader('Access-Control-Allow-Origin', cleanOrigin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, apikey, x-client-info'
+      );
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(cleanOrigin && !res.getHeader('Access-Control-Allow-Origin') ? 403 : 204).end();
+      return;
+    }
+    next();
+  });
+
   const httpServer = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
@@ -443,6 +471,62 @@ async function main() {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to fetch external calendar';
       res.status(502).json({ error: message });
+    }
+  });
+
+  app.post('/api/assistant', async (req: Request, res: Response) => {
+    try {
+      await verifyFirebaseIdToken(req.headers.authorization);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unauthorized';
+      res.status(401).json({ error: message });
+      return;
+    }
+
+    try {
+      const body = isPlainObject(req.body) ? req.body : {};
+      const message = typeof body.message === 'string' ? body.message.trim() : '';
+      if (!message || message.length > 4000) {
+        res.status(400).json({ error: 'Please enter a message (max 4,000 characters).' });
+        return;
+      }
+
+      const rawHistory = Array.isArray(body.history) ? body.history : [];
+      const history = rawHistory
+        .filter(
+          (m): m is { role: 'user' | 'assistant'; text: string } =>
+            isPlainObject(m) &&
+            (m.role === 'user' || m.role === 'assistant') &&
+            typeof m.text === 'string'
+        )
+        .slice(-12)
+        .map((m) => ({ role: m.role, text: m.text.slice(0, 1500) }));
+
+      const context = isPlainObject(body.context) ? body.context : {};
+      const todayIso =
+        typeof body.todayIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.todayIso)
+          ? body.todayIso
+          : new Date().toISOString().slice(0, 10);
+      const timeZone =
+        typeof body.timeZone === 'string' && body.timeZone.length <= 80
+          ? body.timeZone
+          : undefined;
+
+      const result = await runAssistantTurn({
+        message,
+        history,
+        context,
+        todayIso,
+        timeZone,
+      });
+
+      res.json(result);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Assistant request failed.';
+      const status =
+        /GEMINI_API_KEY/i.test(message) ? 500 : /429|RESOURCE_EXHAUSTED/i.test(message) ? 429 : 502;
+      res.status(status).json({ error: message });
     }
   });
 

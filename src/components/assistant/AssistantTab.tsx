@@ -1,0 +1,307 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  Calendar as CalendarIcon,
+  CheckCircle2,
+  ListChecks,
+  Loader2,
+  Receipt,
+  Send,
+  Sparkles,
+  Trash2,
+  AlertCircle,
+} from 'lucide-react';
+import type { AppliedActionSummary, AssistantMessage } from '../../types/assistant';
+import type { AppTab, MobileTab } from '../../types/tracker';
+
+interface AssistantTabProps {
+  messages: AssistantMessage[];
+  busy: boolean;
+  onSendMessage: (text: string) => Promise<void>;
+  onClearChat: () => void;
+  onNavigateTab: (appTab: AppTab, mobileTab: MobileTab) => void;
+}
+
+const STARTER_PROMPTS = [
+  'Summarize my spending this month',
+  'Log S$12.50 lunch today',
+  'Show my open tasks and deadlines',
+  "What's on my calendar this week?",
+];
+
+function renderInlineFormatted(text: string, keyPrefix: string): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  let i = 0;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      parts.push(text.slice(lastIdx, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(
+        <strong key={`${keyPrefix}-b-${i++}`} className="font-semibold text-[var(--text)]">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      parts.push(
+        <code
+          key={`${keyPrefix}-c-${i++}`}
+          className="px-1 py-0.5 rounded bg-[var(--s3)] font-mono-num text-[11.5px]"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    }
+    lastIdx = match.index + token.length;
+  }
+  if (lastIdx < text.length) {
+    parts.push(text.slice(lastIdx));
+  }
+  return parts;
+}
+
+function FormattedMessageText({ text }: { text: string }) {
+  const lines = text.split('\n');
+  return (
+    <div className="space-y-1.5 text-[13px] leading-relaxed break-words">
+      {lines.map((rawLine, idx) => {
+        const line = rawLine.trim();
+        if (!line) return <div key={idx} className="h-1" />;
+        const bulletMatch = line.match(/^([-*•]|\d+\.)\s+(.*)$/);
+        if (bulletMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-1">
+              <span className="mt-[7px] w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0 opacity-80" />
+              <span className="flex-1 min-w-0">
+                {renderInlineFormatted(bulletMatch[2], `ln-${idx}`)}
+              </span>
+            </div>
+          );
+        }
+        return <p key={idx}>{renderInlineFormatted(rawLine, `ln-${idx}`)}</p>;
+      })}
+    </div>
+  );
+}
+
+function ActionTabIcon({ tab }: { tab: AppliedActionSummary['tab'] }) {
+  if (tab === 'expense') return <Receipt className="w-3.5 h-3.5 shrink-0" />;
+  if (tab === 'calendar') return <CalendarIcon className="w-3.5 h-3.5 shrink-0" />;
+  return <ListChecks className="w-3.5 h-3.5 shrink-0" />;
+}
+
+export const AssistantTab: React.FC<AssistantTabProps> = ({
+  messages,
+  busy,
+  onSendMessage,
+  onClearChat,
+  onNavigateTab,
+}) => {
+  const [draft, setDraft] = useState('');
+  const endRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, busy]);
+
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const text = draft.trim();
+    if (!text || busy) return;
+    setDraft('');
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
+    await onSendMessage(text);
+  };
+
+  const handlePromptClick = async (prompt: string) => {
+    if (busy) return;
+    await onSendMessage(prompt);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void handleSubmit();
+    }
+  };
+
+  return (
+    <div className="w-full max-w-[820px] mx-auto flex flex-col gap-3">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
+        <span className="inline-flex items-center gap-2 min-w-0">
+          <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+          <span className="font-display text-[13px] font-extrabold uppercase tracking-[0.06em] text-[var(--text)]">
+            AI Assistant
+          </span>
+        </span>
+        {messages.length > 0 && (
+          <button
+            type="button"
+            onClick={onClearChat}
+            disabled={busy}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold text-[var(--muted)] hover:text-[var(--crit)] hover:bg-[var(--s2)] transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Clear chat
+          </button>
+        )}
+      </div>
+
+      {/* Chat Surface */}
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-[var(--sh)] flex flex-col min-h-[420px] lg:min-h-[540px] max-h-[calc(100dvh-230px)] lg:max-h-[calc(100vh-175px)] overflow-hidden">
+        {/* Scrollable Message List */}
+        <div className="flex-1 overflow-y-auto overscroll-y-contain p-3.5 lg:p-5 space-y-4">
+          {messages.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center py-6 px-2">
+              <div
+                className="w-11 h-11 rounded-2xl flex items-center justify-center text-white mb-3"
+                style={{
+                  background: 'var(--accent)',
+                  boxShadow: '0 4px 14px var(--a-ring)',
+                }}
+              >
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <h2 className="font-display text-[16px] font-bold text-[var(--text)] mb-1">
+                Ask or update anything
+              </h2>
+              <p className="text-[12.5px] text-[var(--muted)] max-w-md mb-5">
+                Query your saved expenses, tasks, and calendar events—or tell me what to add, update, complete, or remove.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-lg">
+                {STARTER_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => void handlePromptClick(prompt)}
+                    disabled={busy}
+                    className="text-left px-3 py-2.5 rounded-xl bg-[var(--s2)] hover:bg-[var(--s3)] border border-[var(--border)] hover:border-[var(--bh)] text-[12.5px] font-medium text-[var(--text)] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((msg) => {
+              const isUser = msg.role === 'user';
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                >
+                  <div
+                    className={`max-w-[90%] lg:max-w-[82%] rounded-2xl px-3.5 py-2.5 ${
+                      isUser
+                        ? 'bg-[var(--accent)] text-white rounded-br-md'
+                        : msg.isError
+                          ? 'bg-[var(--tag-crit-bg)] border border-[var(--tag-crit-bd)] text-[var(--crit)] rounded-bl-md'
+                          : 'bg-[var(--s2)] border border-[var(--border)] text-[var(--text)] rounded-bl-md'
+                    }`}
+                  >
+                    {isUser ? (
+                      <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
+                        {msg.text}
+                      </p>
+                    ) : msg.isError ? (
+                      <div className="flex items-start gap-2 text-[12.5px] leading-relaxed">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{msg.text}</span>
+                      </div>
+                    ) : (
+                      <FormattedMessageText text={msg.text} />
+                    )}
+                  </div>
+
+                  {/* Applied action badges */}
+                  {!isUser && msg.appliedActions && msg.appliedActions.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5 max-w-[90%] lg:max-w-[82%]">
+                      {msg.appliedActions.map((act) => (
+                        <button
+                          key={act.id}
+                          type="button"
+                          onClick={() => onNavigateTab(act.targetAppTab, act.targetMobileTab)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--done-dim)] border border-[var(--done)]/25 text-[11.5px] font-semibold text-[var(--done)] hover:brightness-105 cursor-pointer transition-all text-left"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <ActionTabIcon tab={act.tab} />
+                          <span className="truncate max-w-[230px]">{act.label}</span>
+                          <ArrowRight className="w-3 h-3 shrink-0 opacity-75" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Skipped notices */}
+                  {!isUser && msg.skippedActions && msg.skippedActions.length > 0 && (
+                    <div className="mt-1.5 space-y-1 max-w-[90%] lg:max-w-[82%]">
+                      {msg.skippedActions.map((note, i) => (
+                        <p key={i} className="text-[11px] text-[var(--muted)] px-1">
+                          Note: {note}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+
+          {busy && (
+            <div className="flex items-start">
+              <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-md px-3.5 py-2.5 bg-[var(--s2)] border border-[var(--border)] text-[12.5px] text-[var(--muted)]">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
+                Thinking…
+              </div>
+            </div>
+          )}
+
+          <div ref={endRef} />
+        </div>
+
+        {/* Composer */}
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          data-no-swipe
+          className="border-t border-[var(--border)] bg-[var(--s2)]/60 p-2.5 lg:p-3 flex items-end gap-2"
+        >
+          <textarea
+            ref={textareaRef}
+            data-no-swipe
+            rows={1}
+            value={draft}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              e.target.style.height = 'auto';
+              e.target.style.height = `${Math.min(120, e.target.scrollHeight)}px`;
+            }}
+            onKeyDown={handleKeyDown}
+            disabled={busy}
+            placeholder="Ask about your data or request a change…"
+            className="flex-1 resize-none rounded-xl bg-[var(--input-bg)] border border-[var(--border)] focus:border-[var(--accent)] outline-none px-3 py-2 text-[13px] text-[var(--text)] placeholder:text-[var(--light)] leading-snug max-h-[120px] disabled:opacity-60"
+          />
+          <button
+            type="submit"
+            disabled={busy || !draft.trim()}
+            aria-label="Send message"
+            className="w-10 h-10 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+          >
+            {busy ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Send className="w-4 h-4" />
+            )}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+};

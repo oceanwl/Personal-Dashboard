@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Undo2,
   Upload,
   X,
@@ -145,6 +146,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             >
               <CalendarIcon className="w-3.5 h-3.5" />
               Calendar
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetAppTab('assistant')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
+                appTab === 'assistant'
+                  ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--sh)]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              AI
             </button>
           </div>
         </div>

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Layers, Plus } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { SignInScreen, WorkspaceSetupScreen } from './components/AuthGate';
+import { AssistantTab } from './components/assistant/AssistantTab';
 import { CalendarSettingsModal } from './components/CalendarSettingsModal';
 import { CalendarTab } from './components/CalendarTab';
 import { ConfirmDialog } from './components/ConfirmDialog';
@@ -45,6 +46,7 @@ import {
   saveThemePrefsSync,
   type SyncedWorkspacePayload,
 } from './services/storage';
+import type { AssistantAction, AssistantMessage } from './types/assistant';
 import type { ExpenseData } from './types/expense';
 import type {
   AccentKey,
@@ -65,8 +67,15 @@ import type {
   TrackerData,
   Workstream,
 } from './types/tracker';
+import {
+  buildAssistantHeaders,
+  formatAssistantErrorMessage,
+  resolveAssistantEndpoint,
+} from './utils/api';
+import { applyAssistantActions, buildAssistantSnapshot } from './utils/assistantActions';
 import { applyThemeToDom, pickCalMetaDefaults } from './utils/colors';
 import { fmtD, toDateStr, uid } from './utils/dates';
+import { currentDateIso } from './utils/expense';
 import {
   buildCalendarMap,
   buildExportIcsContent,
@@ -84,7 +93,7 @@ interface ConfirmState {
   onConfirm: () => void;
 }
 
-const MOBILE_TAB_ORDER: MobileTab[] = ['expense', 'tasks', 'calendar'];
+const MOBILE_TAB_ORDER: MobileTab[] = ['expense', 'tasks', 'calendar', 'assistant'];
 const SWIPE_MIN_DISTANCE = 56;
 const SWIPE_FAST_DISTANCE = 36;
 const SWIPE_FAST_MS = 260;
@@ -131,6 +140,10 @@ export default function App() {
   const [appTab, setAppTab] = useState<AppTab>('expense');
   const [mobileTab, setMobileTab] = useState<MobileTab>('expense');
   const [expenseResetTick, setExpenseResetTick] = useState(0);
+  const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([]);
+  const [assistantBusy, setAssistantBusy] = useState(false);
+  const assistantMessagesRef = useRef<AssistantMessage[]>(assistantMessages);
+  assistantMessagesRef.current = assistantMessages;
   const mobilePagerTrackRef = useRef<HTMLDivElement>(null);
   const touchSwipeRef = useRef<{
     x: number;
@@ -492,6 +505,175 @@ export default function App() {
     },
     [userUid, flushExpenseSync]
   );
+
+  // Load/persist assistant conversation history per signed-in user in localStorage
+  useEffect(() => {
+    if (!userUid) {
+      setAssistantMessages([]);
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(`pt_assistant_chat_${userUid}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          setAssistantMessages(parsed.slice(-60) as AssistantMessage[]);
+          return;
+        }
+      }
+    } catch {
+      // ignore corrupted local chat cache
+    }
+    setAssistantMessages([]);
+  }, [userUid]);
+
+  useEffect(() => {
+    if (!userUid) return;
+    try {
+      window.localStorage.setItem(
+        `pt_assistant_chat_${userUid}`,
+        JSON.stringify(assistantMessages.slice(-60))
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [userUid, assistantMessages]);
+
+  const handleSendAssistantMessage = useCallback(
+    async (text: string) => {
+      if (!user || assistantBusy) return;
+      const userMsg: AssistantMessage = {
+        id: uid(),
+        role: 'user',
+        text,
+        createdAt: Date.now(),
+      };
+      const priorHistory = assistantMessagesRef.current
+        .filter((m) => !m.isError)
+        .slice(-10)
+        .map((m) => ({ role: m.role, text: m.text }));
+
+      setAssistantMessages((prev) => [...prev, userMsg]);
+      setAssistantBusy(true);
+
+      try {
+        const idToken = await user.getIdToken();
+        const context = buildAssistantSnapshot(
+          latestDataRef.current,
+          expenseLatestRef.current
+        );
+        const timeZone =
+          typeof Intl !== 'undefined'
+            ? Intl.DateTimeFormat().resolvedOptions().timeZone
+            : undefined;
+
+        const endpoint = resolveAssistantEndpoint();
+        const resp = await fetch(endpoint.url, {
+          method: 'POST',
+          headers: buildAssistantHeaders(idToken, endpoint.mode),
+          body: JSON.stringify({
+            message: text,
+            history: priorHistory,
+            context,
+            todayIso: currentDateIso(),
+            timeZone,
+          }),
+        });
+
+        const rawText = await resp.text();
+        let payload: {
+          reply?: string;
+          actions?: AssistantAction[];
+          error?: string;
+          message?: string;
+        } = {};
+        if (rawText) {
+          try {
+            payload = JSON.parse(rawText) as typeof payload;
+          } catch {
+            // Non-JSON response (e.g., HTML 404/405 from static hosting)
+          }
+        }
+
+        if (!resp.ok) {
+          const detail = payload.error || payload.message || '';
+          throw new Error(formatAssistantErrorMessage(resp.status, detail, endpoint.mode));
+        }
+
+        if (typeof payload.reply !== 'string' && !Array.isArray(payload.actions)) {
+          throw new Error(
+            formatAssistantErrorMessage(resp.status || 404, 'Unexpected response from AI backend.', endpoint.mode)
+          );
+        }
+
+        const rawActions = Array.isArray(payload.actions) ? payload.actions : [];
+        let applied: AssistantMessage['appliedActions'] = [];
+        let skipped: string[] = [];
+
+        if (rawActions.length > 0) {
+          const result = applyAssistantActions(
+            rawActions,
+            latestDataRef.current,
+            expenseLatestRef.current
+          );
+          if (result.touchedTracker) {
+            latestDataRef.current = result.nextTrackerData;
+            setData(result.nextTrackerData);
+          }
+          if (result.touchedExpense) {
+            handleUpdateExpenses(() => result.nextExpenseData);
+          }
+          applied = result.applied;
+          skipped = result.skipped;
+          if (applied.length > 0) {
+            showToast(
+              applied.length === 1
+                ? applied[0].label
+                : `Applied ${applied.length} changes`
+            );
+          }
+        }
+
+        const assistantMsg: AssistantMessage = {
+          id: uid(),
+          role: 'assistant',
+          text: (payload.reply || 'Done.').trim(),
+          createdAt: Date.now(),
+          appliedActions: applied,
+          skippedActions: skipped,
+        };
+        setAssistantMessages((prev) => [...prev, assistantMsg]);
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Unable to reach AI assistant.';
+        setAssistantMessages((prev) => [
+          ...prev,
+          {
+            id: uid(),
+            role: 'assistant',
+            text: msg,
+            createdAt: Date.now(),
+            isError: true,
+          },
+        ]);
+        showToast('AI assistant request failed', 'error');
+      } finally {
+        setAssistantBusy(false);
+      }
+    },
+    [user, assistantBusy, handleUpdateExpenses, showToast]
+  );
+
+  const handleClearAssistantChat = useCallback(() => {
+    setAssistantMessages([]);
+    if (userUid) {
+      try {
+        window.localStorage.removeItem(`pt_assistant_chat_${userUid}`);
+      } catch {
+        // ignore
+      }
+    }
+  }, [userUid]);
 
   const handleGoogleSignIn = async () => {
     setAuthLoading(true);
@@ -891,7 +1073,7 @@ export default function App() {
       void track.offsetWidth;
     }
     track.style.transition = '';
-    track.style.transform = `translate3d(-${(idx * 100) / 3}%, 0, 0)`;
+    track.style.transform = `translate3d(-${(idx * 100) / MOBILE_TAB_ORDER.length}%, 0, 0)`;
   };
 
   const handleSelectMobileTab = (t: MobileTab, resetExpense = true) => {
@@ -902,7 +1084,13 @@ export default function App() {
       setExpenseResetTick((n) => n + 1);
     }
     setAppTab(
-      t === 'calendar' ? 'calendar' : t === 'expense' ? 'expense' : 'tracker'
+      t === 'calendar'
+        ? 'calendar'
+        : t === 'expense'
+          ? 'expense'
+          : t === 'assistant'
+            ? 'assistant'
+            : 'tracker'
     );
   };
 
@@ -2377,6 +2565,7 @@ export default function App() {
         onSetAppTab={(t) => {
           setAppTab(t);
           if (t === 'calendar') setMobileTab('calendar');
+          else if (t === 'assistant') setMobileTab('assistant');
           else if (t === 'expense') {
             setMobileTab('expense');
             setExpenseResetTick((n) => n + 1);
@@ -2425,7 +2614,7 @@ export default function App() {
             className={`hidden lg:block mx-auto px-6 pt-5 ${
               appTab === 'calendar' && !isFiltering
                 ? 'max-w-[1320px]'
-                : appTab === 'expense' && !isFiltering
+                : (appTab === 'expense' || appTab === 'assistant') && !isFiltering
                   ? 'max-w-[900px]'
                   : 'max-w-[780px]'
             }`}
@@ -2446,6 +2635,17 @@ export default function App() {
               />
             ) : appTab === 'calendar' ? (
               calendarNode
+            ) : appTab === 'assistant' ? (
+              <AssistantTab
+                messages={assistantMessages}
+                busy={assistantBusy}
+                onSendMessage={handleSendAssistantMessage}
+                onClearChat={handleClearAssistantChat}
+                onNavigateTab={(nextAppTab, nextMobileTab) => {
+                  setAppTab(nextAppTab);
+                  handleSelectMobileTab(nextMobileTab, false);
+                }}
+              />
             ) : appTab === 'expense' ? (
               <ExpenseTab
                 data={expenseData}
@@ -2488,15 +2688,15 @@ export default function App() {
             <div className="lg:hidden h-full w-full overflow-hidden">
               <div
                 ref={mobilePagerTrackRef}
-                className="mobile-pager-track flex w-[300%] h-full will-change-transform"
+                className="mobile-pager-track flex w-[400%] h-full will-change-transform"
                 style={{
-                  transform: `translate3d(-${(activeMobileIdx * 100) / 3}%, 0, 0)`,
+                  transform: `translate3d(-${(activeMobileIdx * 100) / MOBILE_TAB_ORDER.length}%, 0, 0)`,
                 }}
               >
                 <section
                   aria-hidden={mobileTab !== 'expense'}
                   inert={mobileTab !== 'expense'}
-                  className="w-1/3 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
+                  className="w-1/4 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
                 >
                   <div className="max-w-2xl mx-auto">
                     <ExpenseTab
@@ -2519,7 +2719,7 @@ export default function App() {
                 <section
                   aria-hidden={mobileTab !== 'tasks'}
                   inert={mobileTab !== 'tasks'}
-                  className="w-1/3 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
+                  className="w-1/4 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
                 >
                   <div className="max-w-2xl mx-auto">
                     {renderTrackerWorkspace(true)}
@@ -2528,9 +2728,26 @@ export default function App() {
                 <section
                   aria-hidden={mobileTab !== 'calendar'}
                   inert={mobileTab !== 'calendar'}
-                  className="w-1/3 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
+                  className="w-1/4 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
                 >
                   <div className="max-w-2xl mx-auto">{calendarNode}</div>
+                </section>
+                <section
+                  aria-hidden={mobileTab !== 'assistant'}
+                  inert={mobileTab !== 'assistant'}
+                  className="w-1/4 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
+                >
+                  <div className="max-w-2xl mx-auto">
+                    <AssistantTab
+                      messages={assistantMessages}
+                      busy={assistantBusy}
+                      onSendMessage={handleSendAssistantMessage}
+                      onClearChat={handleClearAssistantChat}
+                      onNavigateTab={(_nextAppTab, nextMobileTab) => {
+                        handleSelectMobileTab(nextMobileTab, false);
+                      }}
+                    />
+                  </div>
                 </section>
               </div>
             </div>

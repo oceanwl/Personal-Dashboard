@@ -5,6 +5,7 @@ import type {
   IcsEvent,
   Workstream,
 } from '../types/tracker';
+import { resolveIcsProxyEndpoint } from './api';
 import { resolveCalStyle, TRACKER_CAL_KEY } from './colors';
 import { toDateStr, uid } from './dates';
 
@@ -886,9 +887,9 @@ export async function downloadUrlAsIcsFile(normUrl: string, rowName: string): Pr
     }
   };
 
-  // Primary path: in-app Express server proxy (avoids browser CORS blocks on Outlook, Google, iCloud)
+  // Primary path: configured server/edge proxy (avoids browser CORS blocks on Outlook, Google, iCloud)
   const proxiedFile = await tryFetchAndParse(
-    '/api/ics-proxy',
+    resolveIcsProxyEndpoint(),
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

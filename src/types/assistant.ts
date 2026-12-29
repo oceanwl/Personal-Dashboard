@@ -1,0 +1,85 @@
+import type { ExpenseCategory } from './expense';
+import type { AppTab, MobileTab, PriorityLevel, StepColor, TaskStatus } from './tracker';
+
+export type AssistantActionType =
+  | 'add_expense'
+  | 'update_expense'
+  | 'delete_expense'
+  | 'set_expense_month'
+  | 'add_workstream'
+  | 'update_workstream'
+  | 'delete_workstream'
+  | 'archive_workstream'
+  | 'add_task'
+  | 'update_task'
+  | 'delete_task'
+  | 'set_task_status'
+  | 'add_step'
+  | 'update_step'
+  | 'delete_step'
+  | 'toggle_step_done'
+  | 'add_calendar_event'
+  | 'update_calendar_event'
+  | 'delete_calendar_event'
+  | 'set_meeting_brief'
+  | 'delete_meeting_brief'
+  | 'toggle_calendar_visibility';
+
+export interface AssistantAction {
+  type: AssistantActionType;
+  id?: string;
+  wsId?: string;
+  wsName?: string;
+  taskId?: string;
+  taskTitle?: string;
+  stepId?: string;
+  title?: string;
+  name?: string;
+  date?: string;
+  endDate?: string;
+  time?: string;
+  endTime?: string;
+  amount?: number;
+  category?: ExpenseCategory;
+  remark?: string;
+  month?: string;
+  deadline?: string;
+  due?: string;
+  priority?: PriorityLevel;
+  status?: TaskStatus;
+  notes?: string;
+  remarks?: string;
+  progOverride?: number;
+  color?: Exclude<StepColor, null>;
+  done?: boolean;
+  current?: boolean;
+  reminder?: boolean;
+  reminderDate?: string;
+  archived?: boolean;
+  allDay?: boolean;
+  location?: string;
+  description?: string;
+  source?: string;
+  prepKey?: string;
+  text?: string;
+  calKey?: string;
+  enabled?: boolean;
+}
+
+export interface AppliedActionSummary {
+  id: string;
+  tab: 'expense' | 'tasks' | 'calendar';
+  label: string;
+  targetAppTab: AppTab;
+  targetMobileTab: MobileTab;
+}
+
+export interface AssistantMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  createdAt: number;
+  appliedActions?: AppliedActionSummary[];
+  skippedActions?: string[];
+  isError?: boolean;
+}
