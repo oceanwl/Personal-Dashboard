@@ -1,6 +1,11 @@
 import { GoogleGenAI } from 'npm:@google/genai@^2.4.0';
 
-const MODEL = 'gemini-helium';
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+const ALLOWED_MODELS = new Set([
+  'gemini-3.5-flash-lite',
+  'gemini-helium',
+  'gemini-4-hydrogen',
+]);
 const JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const DEFAULT_FIREBASE_PROJECT_ID = 'sunlit-kaleidoscope-lk4jk';
@@ -337,8 +342,11 @@ Deno.serve(async (req: Request) => {
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
 
+    const requestedModel = typeof body.model === 'string' ? body.model.trim() : '';
+    const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : DEFAULT_MODEL;
+
     const interaction = await ai.interactions.create({
-      model: MODEL,
+      model,
       input: promptParts.join('\n'),
       system_instruction: buildSystemInstruction(todayIso, timeZone),
       generation_config: { thinking_level: 'low' },
@@ -363,7 +371,7 @@ Deno.serve(async (req: Request) => {
         )
       : [];
 
-    return jsonResponse({ reply, actions }, 200, corsHeaders);
+    return jsonResponse({ reply, actions, model }, 200, corsHeaders);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Assistant request failed.';
     const status = /429|RESOURCE_EXHAUSTED/i.test(msg) ? 429 : 502;

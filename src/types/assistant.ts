@@ -1,6 +1,33 @@
 import type { ExpenseCategory } from './expense';
 import type { AppTab, MobileTab, PriorityLevel, StepColor, TaskStatus } from './tracker';
 
+export type AssistantModelId =
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-helium'
+  | 'gemini-4-hydrogen';
+
+export const DEFAULT_ASSISTANT_MODEL: AssistantModelId = 'gemini-3.5-flash-lite';
+
+export interface AssistantModelOption {
+  id: AssistantModelId;
+  label: string;
+  hint: string;
+}
+
+export const ASSISTANT_MODEL_OPTIONS: AssistantModelOption[] = [
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', hint: 'Fastest · Default' },
+  { id: 'gemini-helium', label: 'Gemini Helium', hint: 'Balanced · Flash' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', hint: 'Standard Gemini 4' },
+];
+
+export function isAssistantModelId(value: unknown): value is AssistantModelId {
+  return (
+    value === 'gemini-3.5-flash-lite' ||
+    value === 'gemini-helium' ||
+    value === 'gemini-4-hydrogen'
+  );
+}
+
 export type AssistantActionType =
   | 'add_expense'
   | 'update_expense'
@@ -82,4 +109,5 @@ export interface AssistantMessage {
   appliedActions?: AppliedActionSummary[];
   skippedActions?: string[];
   isError?: boolean;
+  model?: AssistantModelId;
 }

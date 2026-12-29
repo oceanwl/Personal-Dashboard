@@ -512,12 +512,18 @@ async function main() {
           ? body.timeZone
           : undefined;
 
+      const model =
+        typeof body.model === 'string' && body.model.length <= 64
+          ? body.model.trim()
+          : undefined;
+
       const result = await runAssistantTurn({
         message,
         history,
         context,
         todayIso,
         timeZone,
+        model,
       });
 
       res.json(result);

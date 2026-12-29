@@ -46,7 +46,13 @@ import {
   saveThemePrefsSync,
   type SyncedWorkspacePayload,
 } from './services/storage';
-import type { AssistantAction, AssistantMessage } from './types/assistant';
+import {
+  DEFAULT_ASSISTANT_MODEL,
+  isAssistantModelId,
+  type AssistantAction,
+  type AssistantMessage,
+  type AssistantModelId,
+} from './types/assistant';
 import type { ExpenseData } from './types/expense';
 import type {
   AccentKey,
@@ -144,10 +150,20 @@ export default function App() {
   const [expenseResetTick, setExpenseResetTick] = useState(0);
   const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([]);
   const [assistantBusy, setAssistantBusy] = useState(false);
+  const [assistantModel, setAssistantModel] = useState<AssistantModelId>(() => {
+    try {
+      const saved = window.localStorage.getItem('pt_assistant_model');
+      if (isAssistantModelId(saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_ASSISTANT_MODEL;
+  });
   const [exportingSupabase, setExportingSupabase] = useState(false);
   const assistantMessagesRef = useRef<AssistantMessage[]>(assistantMessages);
   assistantMessagesRef.current = assistantMessages;
   const mobilePagerTrackRef = useRef<HTMLDivElement>(null);
+  const pendingPanelResetTimersRef = useRef<Map<number, number>>(new Map());
   const touchSwipeRef = useRef<{
     x: number;
     y: number;
@@ -580,6 +596,7 @@ export default function App() {
             context,
             todayIso: currentDateIso(),
             timeZone,
+            model: assistantModel,
           }),
         });
 
@@ -589,6 +606,7 @@ export default function App() {
           actions?: AssistantAction[];
           error?: string;
           message?: string;
+          model?: string;
         } = {};
         if (rawText) {
           try {
@@ -644,6 +662,7 @@ export default function App() {
           createdAt: Date.now(),
           appliedActions: applied,
           skippedActions: skipped,
+          model: isAssistantModelId(payload.model) ? payload.model : assistantModel,
         };
         setAssistantMessages((prev) => [...prev, assistantMsg]);
       } catch (err) {
@@ -664,8 +683,17 @@ export default function App() {
         setAssistantBusy(false);
       }
     },
-    [user, assistantBusy, handleUpdateExpenses, showToast]
+    [user, assistantBusy, assistantModel, handleUpdateExpenses, showToast]
   );
+
+  const handleChangeAssistantModel = useCallback((model: AssistantModelId) => {
+    setAssistantModel(model);
+    try {
+      window.localStorage.setItem('pt_assistant_model', model);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const handleClearAssistantChat = useCallback(() => {
     setAssistantMessages([]);
@@ -1079,8 +1107,60 @@ export default function App() {
     track.style.transform = `translate3d(-${(idx * 100) / MOBILE_TAB_ORDER.length}%, 0, 0)`;
   };
 
+  const cancelPendingPanelReset = useCallback((idx: number) => {
+    const timer = pendingPanelResetTimersRef.current.get(idx);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      pendingPanelResetTimersRef.current.delete(idx);
+    }
+  }, []);
+
+  const flushPendingPanelResets = useCallback(
+    (excludeIdx?: number) => {
+      const track = mobilePagerTrackRef.current;
+      for (const [idx, timer] of Array.from(pendingPanelResetTimersRef.current.entries())) {
+        if (idx === excludeIdx) continue;
+        window.clearTimeout(timer);
+        pendingPanelResetTimersRef.current.delete(idx);
+        const panel = track?.children[idx] as HTMLElement | undefined;
+        if (panel) panel.scrollTop = 0;
+      }
+    },
+    []
+  );
+
+  const schedulePanelResetAfterSwipe = useCallback(
+    (fromIdx: number) => {
+      cancelPendingPanelReset(fromIdx);
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const delayMs = prefersReducedMotion ? 0 : 580;
+      const timer = window.setTimeout(() => {
+        pendingPanelResetTimersRef.current.delete(fromIdx);
+        const panel = mobilePagerTrackRef.current?.children[fromIdx] as
+          | HTMLElement
+          | undefined;
+        if (panel) panel.scrollTop = 0;
+      }, delayMs);
+      pendingPanelResetTimersRef.current.set(fromIdx, timer);
+    },
+    [cancelPendingPanelReset]
+  );
+
+  useEffect(() => {
+    const timers = pendingPanelResetTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
   const handleSelectMobileTab = (t: MobileTab, resetExpense = true) => {
     const nextIdx = Math.max(0, MOBILE_TAB_ORDER.indexOf(t));
+    cancelPendingPanelReset(nextIdx);
     resetPagerTrackToIdx(nextIdx);
     setMobileTab(t);
     if (t === 'expense' && resetExpense) {
@@ -1185,6 +1265,7 @@ export default function App() {
 
     if (targetIdx !== start.startIdx) {
       handleSelectMobileTab(MOBILE_TAB_ORDER[targetIdx], false);
+      schedulePanelResetAfterSwipe(start.startIdx);
     } else {
       resetPagerTrackToIdx(start.startIdx);
     }
@@ -2743,6 +2824,8 @@ export default function App() {
               <AssistantTab
                 messages={assistantMessages}
                 busy={assistantBusy}
+                selectedModel={assistantModel}
+                onChangeModel={handleChangeAssistantModel}
                 onSendMessage={handleSendAssistantMessage}
                 onClearChat={handleClearAssistantChat}
                 onNavigateTab={(nextAppTab, nextMobileTab) => {
@@ -2793,6 +2876,11 @@ export default function App() {
               <div
                 ref={mobilePagerTrackRef}
                 className="mobile-pager-track flex w-[400%] h-full will-change-transform"
+                onTransitionEnd={(e) => {
+                  if (e.target === e.currentTarget && e.propertyName === 'transform') {
+                    flushPendingPanelResets(activeMobileIdx);
+                  }
+                }}
                 style={{
                   transform: `translate3d(-${(activeMobileIdx * 100) / MOBILE_TAB_ORDER.length}%, 0, 0)`,
                 }}
@@ -2845,6 +2933,8 @@ export default function App() {
                     <AssistantTab
                       messages={assistantMessages}
                       busy={assistantBusy}
+                      selectedModel={assistantModel}
+                      onChangeModel={handleChangeAssistantModel}
                       onSendMessage={handleSendAssistantMessage}
                       onClearChat={handleClearAssistantChat}
                       onNavigateTab={(_nextAppTab, nextMobileTab) => {

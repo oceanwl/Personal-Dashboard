@@ -1,6 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
 
-const MODEL = 'gemini-helium';
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+const ALLOWED_MODELS = new Set([
+  'gemini-3.5-flash-lite',
+  'gemini-helium',
+  'gemini-4-hydrogen',
+]);
 
 const RESPONSE_SCHEMA = {
   type: 'object',
@@ -118,11 +123,13 @@ export interface AssistantRequestInput {
   context: Record<string, unknown>;
   todayIso: string;
   timeZone?: string;
+  model?: string;
 }
 
 export interface AssistantTurnResult {
   reply: string;
   actions: Record<string, unknown>[];
+  model: string;
 }
 
 function getClient(): GoogleGenAI {
@@ -187,11 +194,14 @@ export async function runAssistantTurn(
 
   const fullPrompt = promptParts.join('\n');
 
+  const requestedModel = (input.model || '').trim();
+  const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : DEFAULT_MODEL;
+
   let lastErr: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const interaction = await ai.interactions.create({
-        model: MODEL,
+        model,
         input: fullPrompt,
         system_instruction: systemInstruction,
         generation_config: { thinking_level: 'low' },
@@ -221,7 +231,7 @@ export async function runAssistantTurn(
               !!a && typeof a === 'object' && !Array.isArray(a) && typeof (a as { type?: unknown }).type === 'string'
           )
         : [];
-      return { reply, actions };
+      return { reply, actions, model };
     } catch (err) {
       lastErr = err;
       const retryStatus = extractRetryableStatus(err);

@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Calendar as CalendarIcon,
   CheckCircle2,
+  ChevronDown,
   ListChecks,
   Loader2,
   Receipt,
@@ -11,12 +12,19 @@ import {
   Trash2,
   AlertCircle,
 } from 'lucide-react';
-import type { AppliedActionSummary, AssistantMessage } from '../../types/assistant';
+import {
+  ASSISTANT_MODEL_OPTIONS,
+  type AppliedActionSummary,
+  type AssistantMessage,
+  type AssistantModelId,
+} from '../../types/assistant';
 import type { AppTab, MobileTab } from '../../types/tracker';
 
 interface AssistantTabProps {
   messages: AssistantMessage[];
   busy: boolean;
+  selectedModel: AssistantModelId;
+  onChangeModel: (model: AssistantModelId) => void;
   onSendMessage: (text: string) => Promise<void>;
   onClearChat: () => void;
   onNavigateTab: (appTab: AppTab, mobileTab: MobileTab) => void;
@@ -97,6 +105,8 @@ function ActionTabIcon({ tab }: { tab: AppliedActionSummary['tab'] }) {
 export const AssistantTab: React.FC<AssistantTabProps> = ({
   messages,
   busy,
+  selectedModel,
+  onChangeModel,
   onSendMessage,
   onClearChat,
   onNavigateTab,
@@ -135,13 +145,35 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
   return (
     <div className="w-full max-w-[820px] mx-auto flex flex-col gap-3">
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
-        <span className="inline-flex items-center gap-2 min-w-0">
-          <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
-          <span className="font-display text-[13px] font-extrabold uppercase tracking-[0.06em] text-[var(--text)]">
-            AI Assistant
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
+        <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+          <span className="inline-flex items-center gap-2 min-w-0 shrink-0">
+            <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+            <span className="font-display text-[13px] font-extrabold uppercase tracking-[0.06em] text-[var(--text)]">
+              AI Assistant
+            </span>
           </span>
-        </span>
+          <div className="relative inline-flex items-center" data-no-swipe>
+            <select
+              aria-label="AI model"
+              data-no-swipe
+              value={selectedModel}
+              disabled={busy}
+              onChange={(e) => onChangeModel(e.target.value as AssistantModelId)}
+              className="appearance-none bg-[var(--s2)] hover:bg-[var(--s3)] border border-[var(--border)] focus:border-[var(--accent)] outline-none rounded-lg pl-2.5 pr-7 py-1 text-[12px] font-semibold text-[var(--text)] cursor-pointer transition-colors disabled:opacity-50"
+            >
+              {ASSISTANT_MODEL_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label} ({opt.hint})
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="w-3.5 h-3.5 text-[var(--muted)] pointer-events-none absolute right-2"
+              aria-hidden="true"
+            />
+          </div>
+        </div>
         {messages.length > 0 && (
           <button
             type="button"

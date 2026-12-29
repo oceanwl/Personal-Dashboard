@@ -130,3 +130,15 @@ alter table public.task_steps enable row level security;
 alter table public.calendar_events enable row level security;
 alter table public.meeting_briefs enable row level security;
 alter table public.expense_entries enable row level security;
+
+-- Grant access exclusively to the server-side service_role used by export-data
+grant usage on schema public to service_role;
+grant select, insert, update, delete on
+  public.user_workspaces,
+  public.workstreams,
+  public.tasks,
+  public.task_steps,
+  public.calendar_events,
+  public.meeting_briefs,
+  public.expense_entries
+to service_role;
