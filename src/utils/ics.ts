@@ -593,7 +593,24 @@ export function buildCalendarMap(params: {
     ds: string,
     item: Omit<CalendarAgendaItem, 'dateStr' | 'prepKey'>
   ) => {
-    const prepKey = `${item.baseKey}@@${ds}`;
+    const basePrepKey = `${item.baseKey}@@${ds}`;
+    let prepKey = basePrepKey;
+    if (lookup[prepKey]) {
+      let n = 1;
+      while (lookup[n === 1 ? basePrepKey : `${basePrepKey}#${n}`]) {
+        const existingKey = n === 1 ? basePrepKey : `${basePrepKey}#${n}`;
+        const prev = lookup[existingKey];
+        const isDuplicate =
+          prev.kind === item.kind &&
+          prev.title === item.title &&
+          (prev.startTime || '') === (item.startTime || '') &&
+          (prev.endTime || '') === (item.endTime || '') &&
+          prev.sub === item.sub;
+        if (isDuplicate) return;
+        n++;
+      }
+      prepKey = `${basePrepKey}#${n}`;
+    }
     const full: CalendarAgendaItem = { ...item, dateStr: ds, prepKey };
     lookup[prepKey] = full;
     if (!map[ds]) map[ds] = [];

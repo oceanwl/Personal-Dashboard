@@ -24,7 +24,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onChangeTab }) 
       <div className="relative grid grid-cols-3 h-[56px]">
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-0 left-0 w-1/3 h-0.5 flex justify-center transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+          className="pointer-events-none absolute top-0 left-0 w-1/3 h-0.5 flex justify-center transition-transform duration-[520ms] ease-[cubic-bezier(0.25,0.85,0.35,1)] motion-reduce:transition-none"
           style={{ transform: `translate3d(${activeIndex * 100}%, 0, 0)` }}
         >
           <span className="w-10 h-full rounded-full bg-[var(--accent)]" />

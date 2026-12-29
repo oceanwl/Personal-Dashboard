@@ -300,7 +300,7 @@ html[data-theme="dark"] .exp-donut-svg {
 }
 
 .mobile-pager-track {
-  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 520ms cubic-bezier(0.25, 0.85, 0.35, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -887,6 +887,9 @@ export default function App() {
   const resetPagerTrackToIdx = (idx: number) => {
     const track = mobilePagerTrackRef.current;
     if (!track) return;
+    if (track.style.transition === 'none') {
+      void track.offsetWidth;
+    }
     track.style.transition = '';
     track.style.transform = `translate3d(-${(idx * 100) / 3}%, 0, 0)`;
   };
