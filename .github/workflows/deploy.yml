@@ -38,7 +38,12 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_SUPABASE_ASSISTANT_FUNCTION: ${{ vars.VITE_SUPABASE_ASSISTANT_FUNCTION || secrets.VITE_SUPABASE_ASSISTANT_FUNCTION || 'assistant' }}
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL }}
-        run: bun run build
+        run: |
+          echo "VITE_SUPABASE_URL configured: $([ -n "$VITE_SUPABASE_URL" ] && echo yes || echo NO)"
+          echo "VITE_SUPABASE_ANON_KEY configured: $([ -n "$VITE_SUPABASE_ANON_KEY" ] && echo yes || echo NO)"
+          echo "VITE_SUPABASE_ASSISTANT_FUNCTION: ${VITE_SUPABASE_ASSISTANT_FUNCTION:-assistant}"
+          echo "VITE_API_BASE_URL configured: $([ -n "$VITE_API_BASE_URL" ] && echo yes || echo NO)"
+          bun run build
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

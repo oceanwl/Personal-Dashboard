@@ -5,9 +5,24 @@ export interface ResolvedAssistantEndpoint {
   mode: AssistantEndpointMode;
 }
 
-function normalizeHttpBase(raw: string | undefined): string | null {
+function stripQuotes(raw: string | undefined): string {
   const trimmed = (raw || '').trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function normalizeHttpBase(raw: string | undefined): string | null {
+  let trimmed = stripQuotes(raw);
   if (!trimmed) return null;
+  if (!/^https?:\/\//i.test(trimmed) && /^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(trimmed)) {
+    trimmed = `https://${trimmed}`;
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
@@ -18,8 +33,11 @@ function normalizeHttpBase(raw: string | undefined): string | null {
 }
 
 function normalizeHttpUrl(raw: string | undefined): string | null {
-  const trimmed = (raw || '').trim();
+  let trimmed = stripQuotes(raw);
   if (!trimmed) return null;
+  if (!/^https?:\/\//i.test(trimmed) && /^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(trimmed)) {
+    trimmed = `https://${trimmed}`;
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
@@ -29,11 +47,14 @@ function normalizeHttpUrl(raw: string | undefined): string | null {
   }
 }
 
-function readEnv(key: string): string | undefined {
-  const env = import.meta.env as Record<string, string | undefined>;
-  const val = env[key];
-  return typeof val === 'string' && val.trim() ? val.trim() : undefined;
-}
+const ENV_ASSISTANT_API_URL = stripQuotes(import.meta.env.VITE_ASSISTANT_API_URL);
+const ENV_SUPABASE_URL = stripQuotes(import.meta.env.VITE_SUPABASE_URL);
+const ENV_SUPABASE_ANON_KEY = stripQuotes(import.meta.env.VITE_SUPABASE_ANON_KEY);
+const ENV_SUPABASE_PUBLISHABLE_KEY = stripQuotes(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY);
+const ENV_SUPABASE_ASSISTANT_FN = stripQuotes(import.meta.env.VITE_SUPABASE_ASSISTANT_FUNCTION);
+const ENV_API_BASE_URL = stripQuotes(import.meta.env.VITE_API_BASE_URL);
+const ENV_ICS_PROXY_URL = stripQuotes(import.meta.env.VITE_ICS_PROXY_URL);
+const ENV_SUPABASE_ICS_PROXY_FN = stripQuotes(import.meta.env.VITE_SUPABASE_ICS_PROXY_FUNCTION);
 
 /**
  * Resolves the AI assistant endpoint in priority order:
@@ -43,15 +64,15 @@ function readEnv(key: string): string | undefined {
  * 4. Same-origin "/api/assistant" (AI Studio preview & local Express server)
  */
 export function resolveAssistantEndpoint(): ResolvedAssistantEndpoint {
-  const explicitUrl = normalizeHttpUrl(readEnv('VITE_ASSISTANT_API_URL'));
+  const explicitUrl = normalizeHttpUrl(ENV_ASSISTANT_API_URL);
   if (explicitUrl) {
     const isSupabase = /\.supabase\.(co|in)\/functions\/v1\//i.test(explicitUrl);
     return { url: explicitUrl, mode: isSupabase ? 'supabase' : 'custom' };
   }
 
-  const supabaseBase = normalizeHttpBase(readEnv('VITE_SUPABASE_URL'));
+  const supabaseBase = normalizeHttpBase(ENV_SUPABASE_URL);
   if (supabaseBase) {
-    const fnNameRaw = readEnv('VITE_SUPABASE_ASSISTANT_FUNCTION') || 'assistant';
+    const fnNameRaw = ENV_SUPABASE_ASSISTANT_FN || 'assistant';
     const fnName = encodeURIComponent(fnNameRaw.replace(/^\/+|\/+$/g, ''));
     return {
       url: `${supabaseBase}/functions/v1/${fnName}`,
@@ -59,7 +80,7 @@ export function resolveAssistantEndpoint(): ResolvedAssistantEndpoint {
     };
   }
 
-  const apiBase = normalizeHttpBase(readEnv('VITE_API_BASE_URL'));
+  const apiBase = normalizeHttpBase(ENV_API_BASE_URL);
   if (apiBase) {
     return { url: `${apiBase}/api/assistant`, mode: 'custom' };
   }
@@ -82,9 +103,7 @@ export function buildAssistantHeaders(
     'x-client-info': 'productivity-tools-web',
   };
   if (mode === 'supabase') {
-    const anonKey =
-      readEnv('VITE_SUPABASE_ANON_KEY') ||
-      readEnv('VITE_SUPABASE_PUBLISHABLE_KEY');
+    const anonKey = ENV_SUPABASE_ANON_KEY || ENV_SUPABASE_PUBLISHABLE_KEY;
     if (anonKey) {
       headers.apikey = anonKey;
     }
@@ -96,16 +115,16 @@ export function buildAssistantHeaders(
  * Resolves the ICS proxy endpoint for calendar feed syncing.
  */
 export function resolveIcsProxyEndpoint(): string {
-  const explicit = normalizeHttpUrl(readEnv('VITE_ICS_PROXY_URL'));
+  const explicit = normalizeHttpUrl(ENV_ICS_PROXY_URL);
   if (explicit) return explicit;
 
-  const supabaseBase = normalizeHttpBase(readEnv('VITE_SUPABASE_URL'));
-  const icsFn = readEnv('VITE_SUPABASE_ICS_PROXY_FUNCTION');
+  const supabaseBase = normalizeHttpBase(ENV_SUPABASE_URL);
+  const icsFn = ENV_SUPABASE_ICS_PROXY_FN;
   if (supabaseBase && icsFn) {
     return `${supabaseBase}/functions/v1/${encodeURIComponent(icsFn.replace(/^\/+|\/+$/g, ''))}`;
   }
 
-  const apiBase = normalizeHttpBase(readEnv('VITE_API_BASE_URL'));
+  const apiBase = normalizeHttpBase(ENV_API_BASE_URL);
   if (apiBase) {
     return `${apiBase}/api/ics-proxy`;
   }
