@@ -7,7 +7,6 @@ import { CalendarTab } from './components/CalendarTab';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ExpenseTab } from './components/expense/ExpenseTab';
 import { FilterBar } from './components/FilterBar';
-import { LeftSidebar } from './components/LeftSidebar';
 import { MobileNav } from './components/MobileNav';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { RightSidebar } from './components/RightSidebar';
@@ -2220,10 +2219,6 @@ export default function App() {
             setExpenseResetTick((n) => n + 1);
           } else if (mobileTab !== 'tasks') setMobileTab('tasks');
         }}
-        sidebarOpen={data.sidebarOpen}
-        onToggleSidebar={() =>
-          setData((prev) => ({ ...prev, sidebarOpen: !prev.sidebarOpen }))
-        }
         filters={filters}
         onChangeFilter={handleChangeFilter}
         onClearSearch={() => setFilters((f) => ({ ...f, query: '' }))}
@@ -2252,30 +2247,6 @@ export default function App() {
 
       {/* Main Workspace */}
       <div className="flex-1 flex min-h-0 lg:overflow-hidden">
-        {/* Desktop Left Sidebar */}
-        <LeftSidebar
-          open={data.sidebarOpen && appTab === 'tracker'}
-          workstreams={data.workstreams}
-          activeWsIdx={data.wsIdx}
-          remindersOpen={data.remindersOpen}
-          archiveOpen={data.archiveOpen}
-          onToggleReminders={() =>
-            setData((prev) => ({ ...prev, remindersOpen: !prev.remindersOpen }))
-          }
-          onToggleArchive={() =>
-            setData((prev) => ({ ...prev, archiveOpen: !prev.archiveOpen }))
-          }
-          onSelectWs={selectWs}
-          onAddWs={() => setWsModalState({ open: true, editingWs: null })}
-          onUnarchiveWs={handleUnarchiveWs}
-          onJumpToTask={jumpToTask}
-          onDismissReminder={handleDismissReminder}
-          dragCtx={dragCtx}
-          onWsDragStart={handleWsDragStart}
-          onWsDrop={handleWsDrop}
-          onDragEnd={() => setDragCtx(null)}
-        />
-
         {/* Center Main Area */}
         <main className="flex-1 min-w-0 overflow-y-auto pb-20 lg:pb-10">
           {/* Desktop Views */}

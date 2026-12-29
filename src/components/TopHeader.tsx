@@ -6,7 +6,6 @@ import {
   LayoutGrid,
   ListChecks,
   LogOut,
-  Menu,
   MoreVertical,
   Palette,
   Receipt,
@@ -31,8 +30,6 @@ import { PWAInstallButton } from './PWAInstallButton';
 interface TopHeaderProps {
   appTab: AppTab;
   onSetAppTab: (tab: AppTab) => void;
-  sidebarOpen: boolean;
-  onToggleSidebar: () => void;
   filters: FilterState;
   onChangeFilter: <K extends keyof FilterState>(key: K, value: FilterState[K]) => void;
   onClearSearch: () => void;
@@ -54,7 +51,6 @@ interface TopHeaderProps {
 export const TopHeader: React.FC<TopHeaderProps> = ({
   appTab,
   onSetAppTab,
-  onToggleSidebar,
   filters,
   onChangeFilter,
   onClearSearch,
@@ -98,16 +94,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       {/* Left: Brand + Desktop Tabs */}
       {!mobileSearchOpen && (
         <div className="flex items-center gap-2 shrink-0 min-w-0">
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            disabled={appTab !== 'tracker'}
-            title="Toggle sidebar"
-            className="hidden lg:flex w-8 h-8 rounded-lg items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] disabled:opacity-25 disabled:pointer-events-none cursor-pointer transition-colors"
-          >
-            <Menu className="w-4 h-4" />
-          </button>
-
           <div className="flex items-center gap-2">
             <div
               className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-white"
