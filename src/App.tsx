@@ -131,12 +131,14 @@ export default function App() {
   const [appTab, setAppTab] = useState<AppTab>('expense');
   const [mobileTab, setMobileTab] = useState<MobileTab>('expense');
   const [expenseResetTick, setExpenseResetTick] = useState(0);
-  const [mobileSwipeDir, setMobileSwipeDir] = useState<'left' | 'right' | null>(null);
+  const mobilePagerTrackRef = useRef<HTMLDivElement>(null);
   const touchSwipeRef = useRef<{
     x: number;
     y: number;
     t: number;
-    cancelled: boolean;
+    width: number;
+    startIdx: number;
+    locked: 'x' | 'y' | null;
   } | null>(null);
 
   const [expenseData, setExpenseData] = useState<ExpenseData>(() =>
@@ -880,13 +882,20 @@ export default function App() {
     setMobileTab('calendar');
   };
 
-  const handleSelectMobileTab = (
-    t: MobileTab,
-    swipeDir: 'left' | 'right' | null = null
-  ) => {
-    setMobileSwipeDir(swipeDir);
+  const activeMobileIdx = Math.max(0, MOBILE_TAB_ORDER.indexOf(mobileTab));
+
+  const resetPagerTrackToIdx = (idx: number) => {
+    const track = mobilePagerTrackRef.current;
+    if (!track) return;
+    track.style.transition = '';
+    track.style.transform = `translate3d(-${(idx * 100) / 3}%, 0, 0)`;
+  };
+
+  const handleSelectMobileTab = (t: MobileTab, resetExpense = true) => {
+    const nextIdx = Math.max(0, MOBILE_TAB_ORDER.indexOf(t));
+    resetPagerTrackToIdx(nextIdx);
     setMobileTab(t);
-    if (t === 'expense') {
+    if (t === 'expense' && resetExpense) {
       setExpenseResetTick((n) => n + 1);
     }
     setAppTab(
@@ -908,57 +917,91 @@ export default function App() {
       return;
     }
     const touch = e.touches[0];
+    const width =
+      mobilePagerTrackRef.current?.parentElement?.clientWidth ||
+      window.innerWidth ||
+      1;
     touchSwipeRef.current = {
       x: touch.clientX,
       y: touch.clientY,
       t: Date.now(),
-      cancelled: false,
+      width,
+      startIdx: MOBILE_TAB_ORDER.indexOf(mobileTab),
+      locked: null,
     };
   };
 
   const handleMainTouchMove = (e: React.TouchEvent<HTMLElement>) => {
     const start = touchSwipeRef.current;
-    if (!start || start.cancelled) return;
+    if (!start || start.locked === 'y') return;
     if (e.touches.length !== 1) {
-      start.cancelled = true;
+      if (start.locked === 'x') resetPagerTrackToIdx(start.startIdx);
+      touchSwipeRef.current = null;
       return;
     }
     const touch = e.touches[0];
     const dx = touch.clientX - start.x;
     const dy = touch.clientY - start.y;
-    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
-      start.cancelled = true;
+
+    if (start.locked === null) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+        start.locked = 'y';
+        return;
+      }
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        start.locked = 'x';
+      } else {
+        return;
+      }
     }
+
+    const track = mobilePagerTrackRef.current;
+    if (!track) return;
+    const atLeftEdge = start.startIdx === 0 && dx > 0;
+    const atRightEdge =
+      start.startIdx === MOBILE_TAB_ORDER.length - 1 && dx < 0;
+    const effectiveDx = atLeftEdge || atRightEdge ? dx * 0.24 : dx;
+    const basePx = -start.startIdx * start.width;
+    track.style.transition = 'none';
+    track.style.transform = `translate3d(${basePx + effectiveDx}px, 0, 0)`;
   };
 
   const handleMainTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
     const start = touchSwipeRef.current;
     touchSwipeRef.current = null;
-    if (!start || start.cancelled || e.changedTouches.length !== 1) return;
+    if (!start || start.locked !== 'x' || e.changedTouches.length !== 1) return;
+
     const touch = e.changedTouches[0];
     const dx = touch.clientX - start.x;
-    const dy = touch.clientY - start.y;
     const dt = Date.now() - start.t;
     const absX = Math.abs(dx);
-    const absY = Math.abs(dy);
-    const isHorizontal = absX > absY * 1.35;
+    const distanceThreshold = Math.min(80, Math.max(SWIPE_MIN_DISTANCE, start.width * 0.22));
     const passedThreshold =
-      absX >= SWIPE_MIN_DISTANCE ||
+      absX >= distanceThreshold ||
       (absX >= SWIPE_FAST_DISTANCE && dt <= SWIPE_FAST_MS);
-    if (!isHorizontal || !passedThreshold) return;
 
-    const currentIdx = MOBILE_TAB_ORDER.indexOf(mobileTab);
-    if (currentIdx < 0) return;
+    let targetIdx = start.startIdx;
+    if (passedThreshold) {
+      if (dx < 0 && start.startIdx < MOBILE_TAB_ORDER.length - 1) {
+        targetIdx = start.startIdx + 1;
+      } else if (dx > 0 && start.startIdx > 0) {
+        targetIdx = start.startIdx - 1;
+      }
+    }
 
-    if (dx < 0 && currentIdx < MOBILE_TAB_ORDER.length - 1) {
-      handleSelectMobileTab(MOBILE_TAB_ORDER[currentIdx + 1], 'right');
-    } else if (dx > 0 && currentIdx > 0) {
-      handleSelectMobileTab(MOBILE_TAB_ORDER[currentIdx - 1], 'left');
+    if (targetIdx !== start.startIdx) {
+      handleSelectMobileTab(MOBILE_TAB_ORDER[targetIdx], false);
+    } else {
+      resetPagerTrackToIdx(start.startIdx);
     }
   };
 
   const handleMainTouchCancel = () => {
+    const start = touchSwipeRef.current;
     touchSwipeRef.current = null;
+    if (start?.locked === 'x') {
+      resetPagerTrackToIdx(start.startIdx);
+    }
   };
 
   // ── Workstream CRUD ───────────────────────────────────────────────────────────
@@ -2325,7 +2368,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen lg:h-screen flex flex-col bg-[var(--bg)] text-[var(--text)] lg:overflow-hidden">
+    <div className="h-dvh lg:h-screen flex flex-col bg-[var(--bg)] text-[var(--text)] overflow-hidden">
       <TopHeader
         appTab={appTab}
         onSetAppTab={(t) => {
@@ -2363,10 +2406,12 @@ export default function App() {
       />
 
       {/* Main Workspace */}
-      <div className="flex-1 flex min-h-0 lg:overflow-hidden">
+      <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Center Main Area */}
         <main
-          className="flex-1 min-w-0 overflow-y-auto pb-20 lg:pb-10"
+          className={`flex-1 min-w-0 min-h-0 lg:overflow-y-auto lg:pb-10 ${
+            isFiltering ? 'overflow-y-auto pb-20' : 'overflow-hidden'
+          }`}
           onTouchStart={handleMainTouchStart}
           onTouchMove={handleMainTouchMove}
           onTouchEnd={handleMainTouchEnd}
@@ -2420,20 +2465,8 @@ export default function App() {
           </div>
 
           {/* Mobile Views */}
-          <div
-            key={isFiltering ? 'search' : mobileTab}
-            className={`lg:hidden px-3.5 pt-3.5 max-w-2xl mx-auto ${
-              !isFiltering && mobileSwipeDir === 'right'
-                ? 'mobile-tab-slide-right'
-                : !isFiltering && mobileSwipeDir === 'left'
-                  ? 'mobile-tab-slide-left'
-                  : ''
-            }`}
-            onAnimationEnd={() => {
-              if (mobileSwipeDir) setMobileSwipeDir(null);
-            }}
-          >
-            {isFiltering ? (
+          {isFiltering ? (
+            <div className="lg:hidden px-3.5 pt-3.5 max-w-2xl mx-auto">
               <SearchResults
                 workstreams={data.workstreams}
                 activeWsIdx={data.wsIdx}
@@ -2447,28 +2480,58 @@ export default function App() {
                 onJumpToTask={jumpToTask}
                 onOpenCalendarDate={openCalendarOnDate}
               />
-            ) : mobileTab === 'calendar' ? (
-              calendarNode
-            ) : mobileTab === 'expense' ? (
-              <ExpenseTab
-                data={expenseData}
-                resetDateSignal={expenseResetTick}
-                onUpdateData={handleUpdateExpenses}
-                onNotify={showToast}
-                onConfirmAction={(cfg) =>
-                  setConfirmState({
-                    ...cfg,
-                    onConfirm: () => {
-                      setConfirmState(null);
-                      cfg.onConfirm();
-                    },
-                  })
-                }
-              />
-            ) : (
-              renderTrackerWorkspace(true)
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className="lg:hidden h-full w-full overflow-hidden">
+              <div
+                ref={mobilePagerTrackRef}
+                className="mobile-pager-track flex w-[300%] h-full will-change-transform"
+                style={{
+                  transform: `translate3d(-${(activeMobileIdx * 100) / 3}%, 0, 0)`,
+                }}
+              >
+                <section
+                  aria-hidden={mobileTab !== 'expense'}
+                  inert={mobileTab !== 'expense'}
+                  className="w-1/3 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
+                >
+                  <div className="max-w-2xl mx-auto">
+                    <ExpenseTab
+                      data={expenseData}
+                      resetDateSignal={expenseResetTick}
+                      onUpdateData={handleUpdateExpenses}
+                      onNotify={showToast}
+                      onConfirmAction={(cfg) =>
+                        setConfirmState({
+                          ...cfg,
+                          onConfirm: () => {
+                            setConfirmState(null);
+                            cfg.onConfirm();
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                </section>
+                <section
+                  aria-hidden={mobileTab !== 'tasks'}
+                  inert={mobileTab !== 'tasks'}
+                  className="w-1/3 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
+                >
+                  <div className="max-w-2xl mx-auto">
+                    {renderTrackerWorkspace(true)}
+                  </div>
+                </section>
+                <section
+                  aria-hidden={mobileTab !== 'calendar'}
+                  inert={mobileTab !== 'calendar'}
+                  className="w-1/3 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
+                >
+                  <div className="max-w-2xl mx-auto">{calendarNode}</div>
+                </section>
+              </div>
+            </div>
+          )}
         </main>
 
         {/* Desktop Right Sidebar */}
@@ -2506,7 +2569,7 @@ export default function App() {
       {/* Mobile Bottom Navigation */}
       <MobileNav
         activeTab={mobileTab}
-        onChangeTab={(t) => handleSelectMobileTab(t, null)}
+        onChangeTab={(t) => handleSelectMobileTab(t, true)}
       />
 
       {/* Modals */}

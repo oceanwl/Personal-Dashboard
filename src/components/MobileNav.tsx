@@ -14,12 +14,21 @@ export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onChangeTab }) 
     { key: 'calendar', label: 'Calendar', Icon: CalendarIcon },
   ];
 
+  const activeIndex = Math.max(0, tabs.findIndex((t) => t.key === activeTab));
+
   return (
     <nav
       aria-label="Mobile Navigation"
       className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--surface)]/95 backdrop-blur-md border-t border-[var(--border)] pb-safe"
     >
-      <div className="grid grid-cols-3 h-[56px]">
+      <div className="relative grid grid-cols-3 h-[56px]">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 left-0 w-1/3 h-0.5 flex justify-center transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+          style={{ transform: `translate3d(${activeIndex * 100}%, 0, 0)` }}
+        >
+          <span className="w-10 h-full rounded-full bg-[var(--accent)]" />
+        </span>
         {tabs.map(({ key, label, Icon }) => {
           const active = activeTab === key;
           return (
@@ -27,17 +36,18 @@ export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onChangeTab }) 
               key={key}
               type="button"
               onClick={() => onChangeTab(key)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] cursor-pointer transition-colors ${
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] cursor-pointer transition-colors duration-200 ${
                 active ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
               }`}
             >
-              <Icon className="w-5 h-5" />
+              <Icon
+                className={`w-5 h-5 transition-transform duration-200 motion-reduce:transition-none ${
+                  active ? 'scale-105' : 'scale-100'
+                }`}
+              />
               <span className={`text-[10px] tracking-tight ${active ? 'font-bold' : 'font-medium'}`}>
                 {label}
               </span>
-              {active && (
-                <span className="absolute top-0 left-1/2 -translate-x-1/2 w-10 h-0.5 rounded-full bg-[var(--accent)]" />
-              )}
             </button>
           );
         })}
