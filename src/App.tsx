@@ -84,6 +84,35 @@ interface ConfirmState {
   onConfirm: () => void;
 }
 
+const MOBILE_TAB_ORDER: MobileTab[] = ['expense', 'tasks', 'calendar'];
+const SWIPE_MIN_DISTANCE = 56;
+const SWIPE_FAST_DISTANCE = 36;
+const SWIPE_FAST_MS = 260;
+
+function shouldIgnoreSwipeStart(target: EventTarget | null, boundary: HTMLElement): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], [data-no-swipe]'
+    )
+  ) {
+    return true;
+  }
+  let el: HTMLElement | null = target;
+  while (el && el !== boundary) {
+    const style = window.getComputedStyle(el);
+    const overflowX = style.overflowX;
+    if (
+      (overflowX === 'auto' || overflowX === 'scroll') &&
+      el.scrollWidth > el.clientWidth + 2
+    ) {
+      return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -102,6 +131,13 @@ export default function App() {
   const [appTab, setAppTab] = useState<AppTab>('expense');
   const [mobileTab, setMobileTab] = useState<MobileTab>('expense');
   const [expenseResetTick, setExpenseResetTick] = useState(0);
+  const [mobileSwipeDir, setMobileSwipeDir] = useState<'left' | 'right' | null>(null);
+  const touchSwipeRef = useRef<{
+    x: number;
+    y: number;
+    t: number;
+    cancelled: boolean;
+  } | null>(null);
 
   const [expenseData, setExpenseData] = useState<ExpenseData>(() =>
     loadLocalExpenseCache()
@@ -842,6 +878,87 @@ export default function App() {
     selectCalDate(ds);
     setAppTab('calendar');
     setMobileTab('calendar');
+  };
+
+  const handleSelectMobileTab = (
+    t: MobileTab,
+    swipeDir: 'left' | 'right' | null = null
+  ) => {
+    setMobileSwipeDir(swipeDir);
+    setMobileTab(t);
+    if (t === 'expense') {
+      setExpenseResetTick((n) => n + 1);
+    }
+    setAppTab(
+      t === 'calendar' ? 'calendar' : t === 'expense' ? 'expense' : 'tracker'
+    );
+  };
+
+  const handleMainTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (isFiltering || e.touches.length !== 1) {
+      touchSwipeRef.current = null;
+      return;
+    }
+    if (window.matchMedia('(min-width: 1024px)').matches) {
+      touchSwipeRef.current = null;
+      return;
+    }
+    if (shouldIgnoreSwipeStart(e.target, e.currentTarget)) {
+      touchSwipeRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    touchSwipeRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      t: Date.now(),
+      cancelled: false,
+    };
+  };
+
+  const handleMainTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    const start = touchSwipeRef.current;
+    if (!start || start.cancelled) return;
+    if (e.touches.length !== 1) {
+      start.cancelled = true;
+      return;
+    }
+    const touch = e.touches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+      start.cancelled = true;
+    }
+  };
+
+  const handleMainTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
+    const start = touchSwipeRef.current;
+    touchSwipeRef.current = null;
+    if (!start || start.cancelled || e.changedTouches.length !== 1) return;
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    const dt = Date.now() - start.t;
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+    const isHorizontal = absX > absY * 1.35;
+    const passedThreshold =
+      absX >= SWIPE_MIN_DISTANCE ||
+      (absX >= SWIPE_FAST_DISTANCE && dt <= SWIPE_FAST_MS);
+    if (!isHorizontal || !passedThreshold) return;
+
+    const currentIdx = MOBILE_TAB_ORDER.indexOf(mobileTab);
+    if (currentIdx < 0) return;
+
+    if (dx < 0 && currentIdx < MOBILE_TAB_ORDER.length - 1) {
+      handleSelectMobileTab(MOBILE_TAB_ORDER[currentIdx + 1], 'right');
+    } else if (dx > 0 && currentIdx > 0) {
+      handleSelectMobileTab(MOBILE_TAB_ORDER[currentIdx - 1], 'left');
+    }
+  };
+
+  const handleMainTouchCancel = () => {
+    touchSwipeRef.current = null;
   };
 
   // ── Workstream CRUD ───────────────────────────────────────────────────────────
@@ -2248,7 +2365,13 @@ export default function App() {
       {/* Main Workspace */}
       <div className="flex-1 flex min-h-0 lg:overflow-hidden">
         {/* Center Main Area */}
-        <main className="flex-1 min-w-0 overflow-y-auto pb-20 lg:pb-10">
+        <main
+          className="flex-1 min-w-0 overflow-y-auto pb-20 lg:pb-10"
+          onTouchStart={handleMainTouchStart}
+          onTouchMove={handleMainTouchMove}
+          onTouchEnd={handleMainTouchEnd}
+          onTouchCancel={handleMainTouchCancel}
+        >
           {/* Desktop Views */}
           <div
             className={`hidden lg:block mx-auto px-6 pt-5 ${
@@ -2297,7 +2420,19 @@ export default function App() {
           </div>
 
           {/* Mobile Views */}
-          <div className="lg:hidden px-3.5 pt-3.5 max-w-2xl mx-auto">
+          <div
+            key={isFiltering ? 'search' : mobileTab}
+            className={`lg:hidden px-3.5 pt-3.5 max-w-2xl mx-auto ${
+              !isFiltering && mobileSwipeDir === 'right'
+                ? 'mobile-tab-slide-right'
+                : !isFiltering && mobileSwipeDir === 'left'
+                  ? 'mobile-tab-slide-left'
+                  : ''
+            }`}
+            onAnimationEnd={() => {
+              if (mobileSwipeDir) setMobileSwipeDir(null);
+            }}
+          >
             {isFiltering ? (
               <SearchResults
                 workstreams={data.workstreams}
@@ -2371,19 +2506,7 @@ export default function App() {
       {/* Mobile Bottom Navigation */}
       <MobileNav
         activeTab={mobileTab}
-        onChangeTab={(t) => {
-          setMobileTab(t);
-          if (t === 'expense') {
-            setExpenseResetTick((n) => n + 1);
-          }
-          setAppTab(
-            t === 'calendar'
-              ? 'calendar'
-              : t === 'expense'
-                ? 'expense'
-                : 'tracker'
-          );
-        }}
+        onChangeTab={(t) => handleSelectMobileTab(t, null)}
       />
 
       {/* Modals */}
