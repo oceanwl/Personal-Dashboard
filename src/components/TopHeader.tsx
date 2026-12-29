@@ -13,7 +13,6 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
-  Sparkles,
   Undo2,
   Upload,
   X,
@@ -95,7 +94,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
   return (
     <header className="bg-[var(--surface)] border-b border-[var(--border)] pt-safe sticky top-0 z-50 shrink-0">
-      <div className="px-3 lg:px-4 h-12 lg:h-[54px] flex items-center justify-between gap-2 lg:gap-3">
+      <div className="mt-[3mm] px-3 lg:px-4 h-12 lg:h-[54px] flex items-center justify-between gap-2 lg:gap-3">
       {/* Left: Brand + Desktop Tabs */}
       {!mobileSearchOpen && (
         <div className="flex items-center gap-2 shrink-0 min-w-0">
@@ -160,18 +159,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             >
               <Receipt className="w-3.5 h-3.5" />
               Expense
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetAppTab('assistant')}
-              className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
-                appTab === 'assistant'
-                  ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--sh)]'
-                  : 'text-[var(--muted)] hover:text-[var(--text)]'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              AI
             </button>
           </div>
         </div>

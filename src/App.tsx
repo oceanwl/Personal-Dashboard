@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Plus } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { AssistantTab } from './components/assistant/AssistantTab';
 import { SignInScreen, WorkspaceSetupScreen } from './components/AuthGate';
 import { CalendarSettingsModal } from './components/CalendarSettingsModal';
 import { CalendarTab } from './components/CalendarTab';
@@ -103,6 +102,7 @@ export default function App() {
 
   const [appTab, setAppTab] = useState<AppTab>('tracker');
   const [mobileTab, setMobileTab] = useState<MobileTab>('tasks');
+  const [expenseResetTick, setExpenseResetTick] = useState(0);
 
   const [expenseData, setExpenseData] = useState<ExpenseData>(() =>
     loadLocalExpenseCache()
@@ -2215,9 +2215,10 @@ export default function App() {
         onSetAppTab={(t) => {
           setAppTab(t);
           if (t === 'calendar') setMobileTab('calendar');
-          else if (t === 'expense') setMobileTab('expense');
-          else if (t === 'assistant') setMobileTab('assistant');
-          else if (mobileTab !== 'tasks') setMobileTab('tasks');
+          else if (t === 'expense') {
+            setMobileTab('expense');
+            setExpenseResetTick((n) => n + 1);
+          } else if (mobileTab !== 'tasks') setMobileTab('tasks');
         }}
         sidebarOpen={data.sidebarOpen}
         onToggleSidebar={() =>
@@ -2282,11 +2283,9 @@ export default function App() {
             className={`hidden lg:block mx-auto px-6 pt-5 ${
               appTab === 'calendar' && !isFiltering
                 ? 'max-w-[1320px]'
-                : appTab === 'assistant' && !isFiltering
-                  ? 'max-w-[1000px]'
-                  : appTab === 'expense' && !isFiltering
-                    ? 'max-w-[900px]'
-                    : 'max-w-[780px]'
+                : appTab === 'expense' && !isFiltering
+                  ? 'max-w-[900px]'
+                  : 'max-w-[780px]'
             }`}
           >
             {isFiltering ? (
@@ -2308,7 +2307,7 @@ export default function App() {
             ) : appTab === 'expense' ? (
               <ExpenseTab
                 data={expenseData}
-                getAuthToken={async () => (user ? user.getIdToken() : null)}
+                resetDateSignal={expenseResetTick}
                 onUpdateData={handleUpdateExpenses}
                 onNotify={showToast}
                 onConfirmAction={(cfg) =>
@@ -2320,16 +2319,6 @@ export default function App() {
                     },
                   })
                 }
-              />
-            ) : appTab === 'assistant' ? (
-              <AssistantTab
-                trackerData={data}
-                expenseData={expenseData}
-                userUid={userUid}
-                getAuthToken={async () => (user ? user.getIdToken() : null)}
-                onCommitTracker={(next) => setData(next)}
-                onCommitExpenses={(next) => handleUpdateExpenses(() => next)}
-                onNotify={showToast}
               />
             ) : (
               renderTrackerWorkspace(false)
@@ -2357,7 +2346,7 @@ export default function App() {
             ) : mobileTab === 'expense' ? (
               <ExpenseTab
                 data={expenseData}
-                getAuthToken={async () => (user ? user.getIdToken() : null)}
+                resetDateSignal={expenseResetTick}
                 onUpdateData={handleUpdateExpenses}
                 onNotify={showToast}
                 onConfirmAction={(cfg) =>
@@ -2369,16 +2358,6 @@ export default function App() {
                     },
                   })
                 }
-              />
-            ) : mobileTab === 'assistant' ? (
-              <AssistantTab
-                trackerData={data}
-                expenseData={expenseData}
-                userUid={userUid}
-                getAuthToken={async () => (user ? user.getIdToken() : null)}
-                onCommitTracker={(next) => setData(next)}
-                onCommitExpenses={(next) => handleUpdateExpenses(() => next)}
-                onNotify={showToast}
               />
             ) : (
               renderTrackerWorkspace(true)
@@ -2423,14 +2402,15 @@ export default function App() {
         activeTab={mobileTab}
         onChangeTab={(t) => {
           setMobileTab(t);
+          if (t === 'expense') {
+            setExpenseResetTick((n) => n + 1);
+          }
           setAppTab(
             t === 'calendar'
               ? 'calendar'
               : t === 'expense'
                 ? 'expense'
-                : t === 'assistant'
-                  ? 'assistant'
-                  : 'tracker'
+                : 'tracker'
           );
         }}
       />

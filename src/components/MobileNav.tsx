@@ -1,5 +1,5 @@
 import React from 'react';
-import { Calendar as CalendarIcon, ListChecks, Receipt, Sparkles } from 'lucide-react';
+import { Calendar as CalendarIcon, ListChecks, Receipt } from 'lucide-react';
 import type { MobileTab } from '../types/tracker';
 
 interface MobileNavProps {
@@ -12,7 +12,6 @@ export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onChangeTab }) 
     { key: 'tasks', label: 'Tasks', Icon: ListChecks },
     { key: 'calendar', label: 'Calendar', Icon: CalendarIcon },
     { key: 'expense', label: 'Expense', Icon: Receipt },
-    { key: 'assistant', label: 'AI', Icon: Sparkles },
   ];
 
   return (
@@ -20,7 +19,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onChangeTab }) 
       aria-label="Mobile Navigation"
       className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--surface)]/95 backdrop-blur-md border-t border-[var(--border)] pb-safe"
     >
-      <div className="grid grid-cols-4 h-[56px]">
+      <div className="grid grid-cols-3 h-[56px]">
         {tabs.map(({ key, label, Icon }) => {
           const active = activeTab === key;
           return (
