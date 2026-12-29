@@ -9,9 +9,9 @@ interface MobileNavProps {
 
 export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onChangeTab }) => {
   const tabs: { key: MobileTab; label: string; Icon: React.FC<{ className?: string }> }[] = [
+    { key: 'expense', label: 'Expense', Icon: Receipt },
     { key: 'tasks', label: 'Tasks', Icon: ListChecks },
     { key: 'calendar', label: 'Calendar', Icon: CalendarIcon },
-    { key: 'expense', label: 'Expense', Icon: Receipt },
   ];
 
   return (

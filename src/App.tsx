@@ -100,8 +100,8 @@ export default function App() {
   }));
   const [ready, setReady] = useState(false);
 
-  const [appTab, setAppTab] = useState<AppTab>('tracker');
-  const [mobileTab, setMobileTab] = useState<MobileTab>('tasks');
+  const [appTab, setAppTab] = useState<AppTab>('expense');
+  const [mobileTab, setMobileTab] = useState<MobileTab>('expense');
   const [expenseResetTick, setExpenseResetTick] = useState(0);
 
   const [expenseData, setExpenseData] = useState<ExpenseData>(() =>

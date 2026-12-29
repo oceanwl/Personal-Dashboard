@@ -126,6 +126,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           <div className="hidden lg:inline-flex bg-[var(--s2)] border border-[var(--border)] rounded-lg p-[3px] gap-0.5 ml-2">
             <button
               type="button"
+              onClick={() => onSetAppTab('expense')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
+                appTab === 'expense'
+                  ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--sh)]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Receipt className="w-3.5 h-3.5" />
+              Expense
+            </button>
+            <button
+              type="button"
               onClick={() => onSetAppTab('tracker')}
               className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
                 appTab === 'tracker'
@@ -147,18 +159,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             >
               <CalendarIcon className="w-3.5 h-3.5" />
               Calendar
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetAppTab('expense')}
-              className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
-                appTab === 'expense'
-                  ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--sh)]'
-                  : 'text-[var(--muted)] hover:text-[var(--text)]'
-              }`}
-            >
-              <Receipt className="w-3.5 h-3.5" />
-              Expense
             </button>
           </div>
         </div>
