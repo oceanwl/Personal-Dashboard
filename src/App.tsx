@@ -70,7 +70,9 @@ import type {
 import {
   buildAssistantHeaders,
   formatAssistantErrorMessage,
+  formatExportErrorMessage,
   resolveAssistantEndpoint,
+  resolveExportDataEndpoint,
 } from './utils/api';
 import { applyAssistantActions, buildAssistantSnapshot } from './utils/assistantActions';
 import { applyThemeToDom, pickCalMetaDefaults } from './utils/colors';
@@ -142,6 +144,7 @@ export default function App() {
   const [expenseResetTick, setExpenseResetTick] = useState(0);
   const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([]);
   const [assistantBusy, setAssistantBusy] = useState(false);
+  const [exportingSupabase, setExportingSupabase] = useState(false);
   const assistantMessagesRef = useRef<AssistantMessage[]>(assistantMessages);
   assistantMessagesRef.current = assistantMessages;
   const mobilePagerTrackRef = useRef<HTMLDivElement>(null);
@@ -2176,17 +2179,19 @@ export default function App() {
 
   // ── Backup Export & Import + Restore Snapshot ────────────────────────────────
   const handleExportJson = () => {
+    const cur = latestDataRef.current;
     const payload = {
-      version: data.version || 'wt_v14',
+      version: cur.version || 'wt_v14',
       exportedAt: new Date().toISOString(),
-      workstreams: data.workstreams,
-      icsEvents: data.icsEvents,
-      calMeta: data.calMeta,
-      icsFeeds: data.icsFeeds,
-      meetingBriefs: data.meetingBriefs,
-      themeCfg: data.themeCfg,
-      wsIdx: data.wsIdx,
-      taskIdx: data.taskIdx,
+      workstreams: cur.workstreams,
+      icsEvents: cur.icsEvents,
+      calMeta: cur.calMeta,
+      icsFeeds: cur.icsFeeds,
+      meetingBriefs: cur.meetingBriefs,
+      themeCfg: cur.themeCfg,
+      wsIdx: cur.wsIdx,
+      taskIdx: cur.taskIdx,
+      expenses: expenseLatestRef.current,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json;charset=utf-8',
@@ -2199,23 +2204,108 @@ export default function App() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    showToast('Backup exported successfully');
+    showToast('Backup exported successfully (including expenses)');
+  };
+
+  const handleExportToSupabase = async () => {
+    if (exportingSupabase) return;
+    const endpoint = resolveExportDataEndpoint();
+    if (!endpoint) {
+      showToast(
+        'Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your build settings to export to Supabase.',
+        'error'
+      );
+      return;
+    }
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      showToast('Please sign in first before exporting to Supabase.', 'error');
+      return;
+    }
+    setExportingSupabase(true);
+    try {
+      const idToken = await currentUser.getIdToken();
+      const cur = latestDataRef.current;
+      const payload = {
+        version: cur.version || 'wt_v14',
+        exportedAt: new Date().toISOString(),
+        workstreams: cur.workstreams,
+        icsEvents: cur.icsEvents,
+        calMeta: cur.calMeta,
+        icsFeeds: cur.icsFeeds,
+        meetingBriefs: cur.meetingBriefs,
+        themeCfg: cur.themeCfg,
+        wsIdx: cur.wsIdx,
+        taskIdx: cur.taskIdx,
+        expenses: expenseLatestRef.current,
+      };
+      const resp = await fetch(endpoint.url, {
+        method: 'POST',
+        headers: buildAssistantHeaders(idToken, endpoint.mode),
+        body: JSON.stringify(payload),
+      });
+      const text = await resp.text();
+      let parsed: {
+        error?: string;
+        counts?: {
+          workstreams?: number;
+          tasks?: number;
+          steps?: number;
+          calendarEvents?: number;
+          meetingBriefs?: number;
+          expenseEntries?: number;
+        };
+      } = {};
+      try {
+        parsed = text ? (JSON.parse(text) as typeof parsed) : {};
+      } catch {
+        parsed = { error: text };
+      }
+      if (!resp.ok) {
+        throw new Error(formatExportErrorMessage(resp.status, parsed.error || ''));
+      }
+      const c = parsed.counts || {};
+      showToast(
+        `Exported to Supabase: ${c.workstreams ?? 0} workstreams, ${c.tasks ?? 0} tasks, ${c.calendarEvents ?? 0} events, ${c.expenseEntries ?? 0} expenses`
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to export data to Supabase.',
+        'error'
+      );
+    } finally {
+      setExportingSupabase(false);
+    }
   };
 
   const handleImportJsonFile = async (file?: File) => {
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as Partial<TrackerData>;
+      const parsed = JSON.parse(text) as Partial<TrackerData> & {
+        expenses?: Partial<ExpenseData>;
+      };
       if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.workstreams)) {
         showToast('Invalid Work Tracker backup file', 'error');
         return;
       }
       const wsCount = parsed.workstreams.length;
       const evCount = Array.isArray(parsed.icsEvents) ? parsed.icsEvents.length : 0;
+      const hasExpenses =
+        !!parsed.expenses &&
+        typeof parsed.expenses === 'object' &&
+        Array.isArray(parsed.expenses.entries);
+      const expCount = hasExpenses ? parsed.expenses!.entries!.length : 0;
+      const summaryParts = [
+        `${wsCount} workstream${wsCount === 1 ? '' : 's'}`,
+        `${evCount} calendar event${evCount === 1 ? '' : 's'}`,
+      ];
+      if (hasExpenses) {
+        summaryParts.push(`${expCount} expense${expCount === 1 ? '' : 's'}`);
+      }
       setConfirmState({
         title: 'Import JSON Backup',
-        message: `Replace the current workspace across connected devices with this backup (${wsCount} workstream${wsCount === 1 ? '' : 's'}, ${evCount} calendar event${evCount === 1 ? '' : 's'})? You can still undo right after importing.`,
+        message: `Replace the current workspace across connected devices with this backup (${summaryParts.join(', ')})? You can still undo right after importing.`,
         confirmLabel: 'Import Backup',
         onConfirm: () => {
           setConfirmState(null);
@@ -2229,6 +2319,18 @@ export default function App() {
             lastAutoSync: Date.now(),
           });
           setData(hydrated);
+          if (hasExpenses && parsed.expenses) {
+            const nextMonth =
+              typeof parsed.expenses.selectedMonth === 'string' &&
+              /^\d{4}-\d{2}$/.test(parsed.expenses.selectedMonth)
+                ? parsed.expenses.selectedMonth
+                : expenseLatestRef.current.selectedMonth;
+            const nextEntries = parsed.expenses.entries!;
+            handleUpdateExpenses(() => ({
+              selectedMonth: nextMonth,
+              entries: nextEntries,
+            }));
+          }
           setActivePrepEvent(null);
           showToast('Backup imported and synced');
         },
@@ -2584,6 +2686,8 @@ export default function App() {
         onChangeDarkPreset={handleChangeDarkPreset}
         onChangeAccent={handleChangeAccent}
         onExportJson={handleExportJson}
+        onExportSupabase={() => void handleExportToSupabase()}
+        exportingSupabase={exportingSupabase}
         onImportJson={() => jsonImportRef.current?.click()}
         onResetDefaultData={handleResetDefaultData}
         searchInputRef={searchInputRef}
