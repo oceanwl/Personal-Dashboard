@@ -143,24 +143,37 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
   };
 
   return (
-    <div className="w-full max-w-[820px] mx-auto flex flex-col gap-3">
+    <div className="w-full max-w-[820px] mx-auto h-full lg:h-auto flex flex-col gap-2.5 lg:gap-3 min-h-0">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
-        <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-2 border-b border-[var(--border)] shrink-0">
+        <div className="flex items-center justify-between gap-2 min-w-0">
           <span className="inline-flex items-center gap-2 min-w-0 shrink-0">
             <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
             <span className="font-display text-[13px] font-extrabold uppercase tracking-[0.06em] text-[var(--text)]">
               AI Assistant
             </span>
           </span>
-          <div className="relative inline-flex items-center" data-no-swipe>
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearChat}
+              disabled={busy}
+              className="sm:hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold text-[var(--muted)] hover:text-[var(--crit)] hover:bg-[var(--s2)] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Clear
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="relative flex-1 sm:flex-none inline-flex items-center min-w-0" data-no-swipe>
             <select
               aria-label="AI model"
               data-no-swipe
               value={selectedModel}
               disabled={busy}
               onChange={(e) => onChangeModel(e.target.value as AssistantModelId)}
-              className="appearance-none bg-[var(--s2)] hover:bg-[var(--s3)] border border-[var(--border)] focus:border-[var(--accent)] outline-none rounded-lg pl-2.5 pr-7 py-1 text-[12px] font-semibold text-[var(--text)] cursor-pointer transition-colors disabled:opacity-50"
+              className="appearance-none w-full sm:w-auto max-w-full min-w-0 truncate bg-[var(--s2)] hover:bg-[var(--s3)] border border-[var(--border)] focus:border-[var(--accent)] outline-none rounded-lg pl-2.5 pr-8 py-1.5 sm:py-1 text-[13px] sm:text-[12px] font-semibold text-[var(--text)] cursor-pointer transition-colors disabled:opacity-50"
             >
               {ASSISTANT_MODEL_OPTIONS.map((opt) => (
                 <option key={opt.id} value={opt.id}>
@@ -169,30 +182,30 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
               ))}
             </select>
             <ChevronDown
-              className="w-3.5 h-3.5 text-[var(--muted)] pointer-events-none absolute right-2"
+              className="w-3.5 h-3.5 text-[var(--muted)] pointer-events-none absolute right-2.5"
               aria-hidden="true"
             />
           </div>
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearChat}
+              disabled={busy}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold text-[var(--muted)] hover:text-[var(--crit)] hover:bg-[var(--s2)] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Clear chat
+            </button>
+          )}
         </div>
-        {messages.length > 0 && (
-          <button
-            type="button"
-            onClick={onClearChat}
-            disabled={busy}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold text-[var(--muted)] hover:text-[var(--crit)] hover:bg-[var(--s2)] transition-colors cursor-pointer disabled:opacity-50"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Clear chat
-          </button>
-        )}
       </div>
 
       {/* Chat Surface */}
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-[var(--sh)] flex flex-col min-h-[420px] lg:min-h-[540px] max-h-[calc(100dvh-230px)] lg:max-h-[calc(100vh-175px)] overflow-hidden">
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-[var(--sh)] flex flex-col flex-1 min-h-0 lg:flex-none lg:min-h-[540px] lg:max-h-[calc(100vh-175px)] overflow-hidden">
         {/* Scrollable Message List */}
-        <div className="flex-1 overflow-y-auto overscroll-y-contain p-3.5 lg:p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-3.5 lg:p-5 space-y-4">
           {messages.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center py-6 px-2">
+            <div className="min-h-full flex flex-col items-center justify-center text-center py-6 px-2">
               <div
                 className="w-11 h-11 rounded-2xl flex items-center justify-center text-white mb-3"
                 style={{

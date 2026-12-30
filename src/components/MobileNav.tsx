@@ -20,7 +20,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onChangeTab }) 
   return (
     <nav
       aria-label="Mobile Navigation"
-      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--surface)]/95 backdrop-blur-md border-t border-[var(--border)] pb-safe"
+      className="lg:hidden shrink-0 relative z-40 w-full bg-[var(--surface)]/95 backdrop-blur-md border-t border-[var(--border)] pb-safe"
     >
       <div className="relative grid grid-cols-4 h-[56px]">
         <span

@@ -100,8 +100,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       <div className="mt-[3mm] px-3 lg:px-4 h-12 lg:h-[54px] flex items-center justify-between gap-2 lg:gap-3">
       {/* Left: Brand + Desktop Tabs */}
       {!mobileSearchOpen && (
-        <div className="flex items-center gap-2 shrink-0 min-w-0">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-none lg:shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
             <div
               className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-white"
               style={{
@@ -237,7 +237,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               setTimeout(() => searchInputRef.current?.focus(), 40);
             }}
             aria-label="Search"
-            className="lg:hidden min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] relative"
+            className="lg:hidden min-w-[36px] min-h-[40px] rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] relative"
           >
             <Search className="w-4 h-4" />
             {(filters.query || hasActiveFilter) && (
@@ -252,7 +252,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           disabled={!canUndo}
           title={canUndo ? 'Undo last change (Ctrl/Cmd+Z)' : 'Nothing to undo'}
           aria-label="Undo last change"
-          className="min-w-[40px] min-h-[40px] lg:min-w-[32px] lg:min-h-[32px] lg:w-8 lg:h-8 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
+          className="min-w-[36px] min-h-[40px] lg:min-w-[32px] lg:min-h-[32px] lg:w-8 lg:h-8 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
         >
           <Undo2 className="w-4 h-4" />
         </button>
@@ -263,7 +263,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           onClick={() => setThemeOpen((o) => !o)}
           title="Customise Theme & Accent"
           aria-label="Customise Theme & Accent"
-          className={`min-w-[40px] min-h-[40px] lg:min-w-[32px] lg:min-h-[32px] lg:w-8 lg:h-8 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+          className={`min-w-[36px] min-h-[40px] lg:min-w-[32px] lg:min-h-[32px] lg:w-8 lg:h-8 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
             themeOpen
               ? 'bg-[var(--a-dim)] text-[var(--accent)]'
               : 'text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)]'
@@ -279,7 +279,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             onClick={() => setDataMenuOpen((o) => !o)}
             title="Workspace options"
             aria-label="Workspace options"
-            className="min-w-[40px] min-h-[40px] lg:min-w-[32px] lg:min-h-[32px] lg:w-8 lg:h-8 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] cursor-pointer transition-colors"
+            className="min-w-[36px] min-h-[40px] lg:min-w-[32px] lg:min-h-[32px] lg:w-8 lg:h-8 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] cursor-pointer transition-colors"
           >
             <MoreVertical className="w-4 h-4" />
           </button>

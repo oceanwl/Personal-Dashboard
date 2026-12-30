@@ -1100,6 +1100,9 @@ export default function App() {
   const resetPagerTrackToIdx = (idx: number) => {
     const track = mobilePagerTrackRef.current;
     if (!track) return;
+    if (track.parentElement && track.parentElement.scrollLeft !== 0) {
+      track.parentElement.scrollLeft = 0;
+    }
     if (track.style.transition === 'none') {
       void track.offsetWidth;
     }
@@ -2787,7 +2790,7 @@ export default function App() {
         {/* Center Main Area */}
         <main
           className={`flex-1 min-w-0 min-h-0 lg:overflow-y-auto lg:pb-10 ${
-            isFiltering ? 'overflow-y-auto pb-20' : 'overflow-hidden'
+            isFiltering ? 'overflow-y-auto pb-6' : 'overflow-hidden'
           }`}
           onTouchStart={handleMainTouchStart}
           onTouchMove={handleMainTouchMove}
@@ -2872,7 +2875,7 @@ export default function App() {
               />
             </div>
           ) : (
-            <div className="lg:hidden h-full w-full overflow-hidden">
+            <div className="lg:hidden relative h-full w-full overflow-x-clip overflow-y-hidden touch-pan-y">
               <div
                 ref={mobilePagerTrackRef}
                 className="mobile-pager-track flex w-[400%] h-full will-change-transform"
@@ -2888,7 +2891,7 @@ export default function App() {
                 <section
                   aria-hidden={mobileTab !== 'expense'}
                   inert={mobileTab !== 'expense'}
-                  className="w-1/4 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
+                  className="w-1/4 min-w-0 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-6"
                 >
                   <div className="max-w-2xl mx-auto">
                     <ExpenseTab
@@ -2911,7 +2914,7 @@ export default function App() {
                 <section
                   aria-hidden={mobileTab !== 'tasks'}
                   inert={mobileTab !== 'tasks'}
-                  className="w-1/4 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
+                  className="w-1/4 min-w-0 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-6"
                 >
                   <div className="max-w-2xl mx-auto">
                     {renderTrackerWorkspace(true)}
@@ -2920,16 +2923,16 @@ export default function App() {
                 <section
                   aria-hidden={mobileTab !== 'calendar'}
                   inert={mobileTab !== 'calendar'}
-                  className="w-1/4 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
+                  className="w-1/4 min-w-0 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-6"
                 >
                   <div className="max-w-2xl mx-auto">{calendarNode}</div>
                 </section>
                 <section
                   aria-hidden={mobileTab !== 'assistant'}
                   inert={mobileTab !== 'assistant'}
-                  className="w-1/4 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-24"
+                  className="w-1/4 min-w-0 shrink-0 h-full overflow-hidden px-3.5 pt-3.5 pb-3"
                 >
-                  <div className="max-w-2xl mx-auto">
+                  <div className="h-full max-w-2xl mx-auto flex flex-col min-h-0">
                     <AssistantTab
                       messages={assistantMessages}
                       busy={assistantBusy}
