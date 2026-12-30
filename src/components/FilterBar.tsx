@@ -1,5 +1,6 @@
 import React from 'react';
 import type { FilterState, PriorityLevel, TaskStatus } from '../types/tracker';
+import { AppSelect } from './AppSelect';
 
 interface FilterBarProps {
   filters: FilterState;
@@ -52,56 +53,58 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--light)]">
           Priority
         </span>
-        <select
+        <AppSelect
+          ariaLabel="Filter by priority"
           value={filters.priority}
-          onChange={(e) => onChangeFilter('priority', e.target.value as 'all' | PriorityLevel)}
-          className="h-[30px] border border-[var(--border)] bg-[var(--s2)] text-[var(--text)] px-2 rounded-md text-[11px] outline-none focus:border-[var(--accent)]"
-        >
-          <option value="all">All Priorities</option>
-          <option value="critical">Critical</option>
-          <option value="high">High</option>
-          <option value="medium">Medium</option>
-          <option value="low">Low</option>
-        </select>
+          onChange={(next) => onChangeFilter('priority', next as 'all' | PriorityLevel)}
+          variant="compact"
+          menuMinWidth={156}
+          options={[
+            { value: 'all', label: 'All Priorities' },
+            { value: 'critical', label: 'Critical', dotColor: 'var(--crit)' },
+            { value: 'high', label: 'High', dotColor: 'var(--high)' },
+            { value: 'medium', label: 'Medium', dotColor: 'var(--med)' },
+            { value: 'low', label: 'Low', dotColor: 'var(--low)' },
+          ]}
+        />
       </div>
 
       <div className="flex items-center gap-1.5">
         <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--light)]">
           Due
         </span>
-        <select
+        <AppSelect
+          ariaLabel="Filter by due date"
           value={filters.due}
-          onChange={(e) =>
-            onChangeFilter(
-              'due',
-              e.target.value as FilterState['due']
-            )
-          }
-          className="h-[30px] border border-[var(--border)] bg-[var(--s2)] text-[var(--text)] px-2 rounded-md text-[11px] outline-none focus:border-[var(--accent)]"
-        >
-          <option value="all">Any Date</option>
-          <option value="overdue">Overdue</option>
-          <option value="today">Due Today</option>
-          <option value="week">Next 7 Days</option>
-          <option value="rem">Has Reminder</option>
-          <option value="nodate">No Due Date</option>
-        </select>
+          onChange={(next) => onChangeFilter('due', next as FilterState['due'])}
+          variant="compact"
+          menuMinWidth={156}
+          options={[
+            { value: 'all', label: 'Any Date' },
+            { value: 'overdue', label: 'Overdue' },
+            { value: 'today', label: 'Due Today' },
+            { value: 'week', label: 'Next 7 Days' },
+            { value: 'rem', label: 'Has Reminder' },
+            { value: 'nodate', label: 'No Due Date' },
+          ]}
+        />
       </div>
 
       <div className="flex items-center gap-1.5">
         <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--light)]">
           Scope
         </span>
-        <select
+        <AppSelect
+          ariaLabel="Filter by scope"
           value={filters.scope}
-          onChange={(e) =>
-            onChangeFilter('scope', e.target.value as FilterState['scope'])
-          }
-          className="h-[30px] border border-[var(--border)] bg-[var(--s2)] text-[var(--text)] px-2 rounded-md text-[11px] outline-none focus:border-[var(--accent)]"
-        >
-          <option value="all">All Workstreams</option>
-          <option value="current">Current Workstream Only</option>
-        </select>
+          onChange={(next) => onChangeFilter('scope', next as FilterState['scope'])}
+          variant="compact"
+          menuMinWidth={196}
+          options={[
+            { value: 'all', label: 'All Workstreams' },
+            { value: 'current', label: 'Current Workstream Only' },
+          ]}
+        />
       </div>
 
       <button

@@ -228,38 +228,11 @@ body {
 :root {
   --exp-pos: #059669;
   --exp-neg: #DC2626;
-  --exp-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748B' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
 }
 
 html[data-theme="dark"] {
   --exp-pos: #34D399;
   --exp-neg: #F87171;
-  --exp-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-}
-
-.exp-select {
-  appearance: none;
-  background-color: var(--s2);
-  background-image: var(--exp-select-arrow);
-  background-position: right 10px center;
-  background-repeat: no-repeat;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  color: var(--text);
-  cursor: pointer;
-  outline: none;
-  font-family: inherit;
-  transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
-}
-
-.exp-select:hover {
-  border-color: var(--bh);
-  background-color: var(--surface);
-}
-
-.exp-select:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--a-dim);
 }
 
 .exp-donut-svg {

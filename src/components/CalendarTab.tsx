@@ -1,7 +1,5 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  ChevronLeft,
-  ChevronRight,
   FileText,
   Plus,
   RefreshCw,
@@ -17,6 +15,7 @@ import type {
 import { resolveCalStyle, TRACKER_CAL_KEY } from '../utils/colors';
 import { DAYS_SHORT, DAYS_WEEK, fmtD, MONTHS, toDateStr } from '../utils/dates';
 import { AgendaItemCard } from './AgendaItemCard';
+import { AppSelect } from './AppSelect';
 import { MeetingBriefEditor } from './MeetingBriefEditor';
 
 interface CalendarTabProps {
@@ -32,8 +31,7 @@ interface CalendarTabProps {
   activePrepEvent: CalendarAgendaItem | null;
   isSyncing: boolean;
   dragCtx: DragContext | null;
-  onPrevMonth: () => void;
-  onNextMonth: () => void;
+  onSelectMonth: (year: number, month: number) => void;
   onJumpToday: () => void;
   onSelectDate: (dateStr: string) => void;
   onToggleCalEnabled: (calKey: string) => void;
@@ -65,8 +63,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
   activePrepEvent,
   isSyncing,
   dragCtx,
-  onPrevMonth,
-  onNextMonth,
+  onSelectMonth,
   onJumpToday,
   onSelectDate,
   onToggleCalEnabled,
@@ -116,42 +113,77 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 
   const selItems = calMap[selectedDate] || [];
 
+  const monthSelectOptions = useMemo(() => {
+    const nowYear = new Date().getFullYear();
+    const startYear = Math.min(nowYear - 1, calYear);
+    const endYear = Math.max(nowYear + 2, calYear);
+    const opts: { value: string; label: string }[] = [];
+    for (let y = startYear; y <= endYear; y++) {
+      for (let m = 0; m < 12; m++) {
+        opts.push({
+          value: `${y}-${String(m + 1).padStart(2, '0')}`,
+          label: `${MONTHS[m]} ${y}`,
+        });
+      }
+    }
+    return opts;
+  }, [calYear]);
+
+  const activeMonthKey = `${calYear}-${String(calMonth + 1).padStart(2, '0')}`;
+
+  const handleSelectMonthKey = (val: string) => {
+    const [yStr, mStr] = val.split('-');
+    const y = parseInt(yStr, 10);
+    const m = parseInt(mStr, 10) - 1;
+    if (Number.isFinite(y) && Number.isFinite(m) && m >= 0 && m <= 11) {
+      onSelectMonth(y, m);
+    }
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_356px] gap-4 items-start">
       {/* Month Card */}
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-[var(--sh)] overflow-hidden">
         {/* Mobile Header (md:hidden) */}
         <div className="md:hidden">
-          <div className="px-3 py-2.5 border-b border-[var(--border)] flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1 min-w-0 flex-1">
-              <button
-                type="button"
-                onClick={onPrevMonth}
-                aria-label="Previous month"
-                className="w-8 h-8 rounded-lg border border-[var(--border)] flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] cursor-pointer shrink-0"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="font-display text-sm font-bold text-center flex-1 min-w-0 truncate px-1">
-                {MONTHS[calMonth]} {calYear}
-              </span>
-              <button
-                type="button"
-                onClick={onNextMonth}
-                aria-label="Next month"
-                className="w-8 h-8 rounded-lg border border-[var(--border)] flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] cursor-pointer shrink-0"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
+          <div className="px-3 py-2.5 border-b border-[var(--border)] flex items-center justify-between gap-2">
+            <AppSelect
+              ariaLabel="Select month"
+              value={activeMonthKey}
+              onChange={handleSelectMonthKey}
+              options={monthSelectOptions}
+              variant="inline"
+              align="left"
+              menuMinWidth={188}
+              className="font-display text-[15px] font-bold text-[var(--text)] hover:text-[var(--accent)] px-1 py-0.5 min-w-0"
+            />
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={onJumpToday}
-                className="px-2.5 h-8 rounded-lg border border-[var(--border)] text-xs font-medium text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] cursor-pointer"
+                className="px-2 h-8 rounded-lg border border-[var(--border)] text-xs font-medium text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] cursor-pointer"
               >
                 Today
+              </button>
+              <button
+                type="button"
+                disabled={isSyncing}
+                onClick={onSyncCalendars}
+                title={isSyncing ? 'Syncing…' : 'Sync calendars'}
+                aria-label={isSyncing ? 'Syncing calendars' : 'Sync calendars'}
+                className="w-8 h-8 rounded-lg border border-[var(--border)] text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] disabled:opacity-60 flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => onAddTaskForDate(selectedDate)}
+                title="Add task"
+                aria-label="Add task"
+                className="w-8 h-8 rounded-lg border border-[var(--accent)]/40 bg-[var(--a-dim)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <Plus className="w-4 h-4" />
               </button>
               <button
                 type="button"
@@ -164,86 +196,22 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               </button>
             </div>
           </div>
-
-          <div className="px-3 py-2.5 border-b border-[var(--border)] bg-[var(--s2)] flex items-stretch gap-3">
-            {/* Left Stack: Sync above matching Task */}
-            <div className="shrink-0 flex flex-col justify-center gap-1.5">
-              <button
-                type="button"
-                disabled={isSyncing}
-                onClick={onSyncCalendars}
-                className="h-7 px-2.5 rounded-lg border border-[var(--accent)] bg-[var(--a-dim)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-65 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                <span>{isSyncing ? 'Syncing…' : 'Sync'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onAddTaskForDate(selectedDate)}
-                className="h-7 px-2.5 rounded-lg border border-[var(--accent)] bg-[var(--a-dim)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Task</span>
-              </button>
-            </div>
-
-            {/* Vertical Divider */}
-            <div className="w-px self-stretch bg-[var(--border)] shrink-0" aria-hidden="true" />
-
-            {/* Right: Neatly arranged Calendar Legends */}
-            <div className="flex-1 min-w-0 grid grid-cols-2 gap-1.5 content-center">
-              {allCals.map((c) => {
-                const st = resolveCalStyle(
-                  c.key,
-                  calMeta,
-                  distinctSources,
-                  accent,
-                  effectiveDark
-                );
-                return (
-                  <button
-                    key={c.key}
-                    type="button"
-                    onClick={() => onToggleCalEnabled(c.key)}
-                    className={`h-7 px-2 rounded-lg text-[11px] font-semibold border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] flex items-center gap-1.5 min-w-0 cursor-pointer transition-opacity ${
-                      st.enabled ? '' : 'opacity-40 line-through'
-                    }`}
-                  >
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ background: st.hex }}
-                    />
-                    <span className="truncate">{c.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
         </div>
 
         {/* Desktop Header & Legend Bar (hidden md:block) */}
         <div className="hidden md:block">
           <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onPrevMonth}
-                aria-label="Previous month"
-                className="w-8 h-8 rounded-lg border border-[var(--border)] flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="font-display text-[15.5px] font-bold min-w-[148px] text-center">
-                {MONTHS[calMonth]} {calYear}
-              </span>
-              <button
-                type="button"
-                onClick={onNextMonth}
-                aria-label="Next month"
-                className="w-8 h-8 rounded-lg border border-[var(--border)] flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] cursor-pointer"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
+            <div className="flex items-center gap-2.5">
+              <AppSelect
+                ariaLabel="Select month"
+                value={activeMonthKey}
+                onChange={handleSelectMonthKey}
+                options={monthSelectOptions}
+                variant="inline"
+                align="left"
+                menuMinWidth={196}
+                className="font-display text-[15.5px] font-bold text-[var(--text)] hover:text-[var(--accent)] px-1 py-0.5"
+              />
               <button
                 type="button"
                 onClick={onJumpToday}
@@ -283,10 +251,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
           </div>
 
           {/* Calendar Source Toggles */}
-          <div className="px-4 py-2 border-b border-[var(--border)] bg-[var(--s2)] flex items-center gap-2 flex-wrap">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--light)] mr-0.5">
-              Calendars:
-            </span>
+          <div className="px-4 py-1.5 border-b border-[var(--border)] bg-[var(--s2)]/45 flex items-center gap-x-3.5 gap-y-1 flex-wrap">
             {allCals.map((c) => {
               const st = resolveCalStyle(
                 c.key,
@@ -300,12 +265,12 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
                   key={c.key}
                   type="button"
                   onClick={() => onToggleCalEnabled(c.key)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] cursor-pointer transition-opacity ${
-                    st.enabled ? '' : 'opacity-40 line-through'
+                  className={`inline-flex items-center gap-1.5 py-0.5 text-[11px] font-medium text-[var(--muted)] hover:text-[var(--text)] cursor-pointer transition-all ${
+                    st.enabled ? '' : 'opacity-35 line-through'
                   }`}
                 >
                   <span
-                    className="w-2 h-2 rounded-full shrink-0"
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
                     style={{ background: st.hex }}
                   />
                   <span>{c.label}</span>
@@ -485,6 +450,37 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               </button>
             );
           })}
+        </div>
+
+        {/* Mobile Legend & Actions Footer (below dates, understated) */}
+        <div className="md:hidden border-t border-[var(--border)]/80 px-3 py-2 flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {allCals.map((c) => {
+              const st = resolveCalStyle(
+                c.key,
+                calMeta,
+                distinctSources,
+                accent,
+                effectiveDark
+              );
+              return (
+                <button
+                  key={c.key}
+                  type="button"
+                  onClick={() => onToggleCalEnabled(c.key)}
+                  className={`inline-flex items-center gap-1.5 py-0.5 text-[10.5px] font-medium text-[var(--muted)] hover:text-[var(--text)] min-w-0 max-w-full cursor-pointer transition-all ${
+                    st.enabled ? '' : 'opacity-35 line-through'
+                  }`}
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ background: st.hex }}
+                  />
+                  <span className="truncate">{c.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 

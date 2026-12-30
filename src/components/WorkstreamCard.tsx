@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Pencil,
+  Plus,
   Trash2,
 } from 'lucide-react';
 import type { Workstream } from '../types/tracker';
@@ -19,11 +20,13 @@ import {
   PRIORITY_COLOR_VAR,
   PRIORITY_LABEL,
 } from '../utils/dates';
+import { AppSelect } from './AppSelect';
 
 interface WorkstreamCardProps {
   ws: Workstream;
   workstreams?: Workstream[];
   onSelectWs?: (wsId: string) => void;
+  onAdd?: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onArchive: () => void;
@@ -36,6 +39,7 @@ export const WorkstreamCard: React.FC<WorkstreamCardProps> = ({
   ws,
   workstreams = [],
   onSelectWs,
+  onAdd,
   onEdit,
   onDelete,
   onArchive,
@@ -74,51 +78,89 @@ export const WorkstreamCard: React.FC<WorkstreamCardProps> = ({
     <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border)] p-4 sm:p-6 shadow-[var(--sh)] hover:shadow-md transition-all duration-200">
       <div className="grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto_auto_1fr] sm:grid-rows-[auto_auto_1fr] items-start gap-x-3.5 sm:gap-x-5">
         {/* 1. Workstream Title & Quick Switcher: full width on mobile, col 1 row 1 on desktop */}
-        <div className="relative col-span-2 sm:col-span-1 sm:col-start-1 sm:row-start-1 flex sm:inline-flex items-center justify-between sm:justify-start gap-2 group/switch cursor-pointer w-full sm:w-auto max-w-full sm:justify-self-start mb-3 sm:mb-0">
-          <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
-            <h2 className="font-display text-[clamp(12px,3.5vw,15px)] sm:text-[21px] font-bold tracking-tight text-[var(--text)] group-hover/switch:text-[var(--accent)] transition-colors break-words">
-              {ws.name}
-            </h2>
-            {ws.archived && (
-              <span className="text-xs font-normal text-[var(--muted)]">
-                (archived)
-              </span>
-            )}
-          </div>
-          {workstreams.length > 1 && onSelectWs && (
-            <ChevronDown className="w-4 h-4 text-[var(--muted)] group-hover/switch:text-[var(--accent)] transition-transform group-hover/switch:translate-y-0.5 shrink-0 ml-auto sm:ml-0" />
-          )}
-          {workstreams.length > 1 && onSelectWs && (
-            <select
-              aria-label="Switch workstream"
-              value={ws.id}
-              onChange={(e) => onSelectWs(e.target.value)}
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-            >
-              {workstreams
+        {workstreams.length > 1 && onSelectWs ? (
+          <AppSelect
+            ariaLabel="Switch workstream"
+            value={ws.id}
+            onChange={onSelectWs}
+            options={[
+              ...workstreams
                 .filter((w) => !w.archived)
-                .map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              {workstreams.some((w) => w.archived) && (
-                <optgroup label="Archived">
-                  {workstreams
-                    .filter((w) => w.archived)
-                    .map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name} (Archived)
-                      </option>
-                    ))}
-                </optgroup>
+                .map((item) => ({
+                  value: item.id,
+                  label: item.name,
+                  dotColor: PRIORITY_COLOR_VAR[item.priority] || 'var(--accent)',
+                })),
+              ...workstreams
+                .filter((w) => w.archived)
+                .map((item) => ({
+                  value: item.id,
+                  label: item.name,
+                  hint: 'Archived',
+                  group: 'Archived',
+                  dotColor: PRIORITY_COLOR_VAR[item.priority] || 'var(--muted)',
+                })),
+            ]}
+            variant="inline"
+            align="left"
+            menuMinWidth={240}
+            className="col-span-2 sm:col-span-1 sm:col-start-1 sm:row-start-1 flex sm:inline-flex items-center justify-between sm:justify-start gap-2 group/switch cursor-pointer w-full sm:w-auto max-w-full sm:justify-self-start mb-3 sm:mb-0 text-left"
+            renderTrigger={({ open }) => (
+              <>
+                <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
+                  <h2
+                    className={`font-display text-[clamp(12px,3.5vw,15px)] sm:text-[21px] font-bold tracking-tight transition-colors break-words ${
+                      open
+                        ? 'text-[var(--accent)]'
+                        : 'text-[var(--text)] group-hover/switch:text-[var(--accent)]'
+                    }`}
+                  >
+                    {ws.name}
+                  </h2>
+                  {ws.archived && (
+                    <span className="text-xs font-normal text-[var(--muted)]">
+                      (archived)
+                    </span>
+                  )}
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 shrink-0 ml-auto sm:ml-0 transition-transform duration-150 ${
+                    open
+                      ? 'rotate-180 text-[var(--accent)]'
+                      : 'text-[var(--muted)] group-hover/switch:text-[var(--accent)] group-hover/switch:translate-y-0.5'
+                  }`}
+                />
+              </>
+            )}
+          />
+        ) : (
+          <div className="col-span-2 sm:col-span-1 sm:col-start-1 sm:row-start-1 flex sm:inline-flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto max-w-full sm:justify-self-start mb-3 sm:mb-0">
+            <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
+              <h2 className="font-display text-[clamp(12px,3.5vw,15px)] sm:text-[21px] font-bold tracking-tight text-[var(--text)] break-words">
+                {ws.name}
+              </h2>
+              {ws.archived && (
+                <span className="text-xs font-normal text-[var(--muted)]">
+                  (archived)
+                </span>
               )}
-            </select>
-          )}
-        </div>
+            </div>
+          </div>
+        )}
 
         {/* 2. Ghost Action Buttons: col 2 row 2 on mobile (aligned with Current Focus), col 2 row 1 on desktop */}
         <div className="col-start-2 row-start-2 sm:col-start-2 sm:row-start-1 justify-self-center flex items-center justify-center gap-1 mb-1.5 sm:mb-0">
+          {onAdd && (
+            <button
+              type="button"
+              onClick={onAdd}
+              title="Add workstream"
+              aria-label="Add workstream"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] hover:scale-105 active:scale-95 cursor-pointer transition-all"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onEdit}

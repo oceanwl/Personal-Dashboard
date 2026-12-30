@@ -4,6 +4,7 @@ import { formatSgd, formatSgdCompact } from '../../utils/expense';
 
 interface ExpenseDonutChartProps {
   summary: MonthExpenseSummary;
+  headerSlot?: React.ReactNode;
 }
 
 interface ArcSlice {
@@ -59,7 +60,7 @@ function describeDonutArc(
   ].join(' ');
 }
 
-export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = ({ summary }) => {
+export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = ({ summary, headerSlot }) => {
   const [activeCategory, setActiveCategory] = useState<ExpenseCategory | null>(null);
 
   const arcs = useMemo<ArcSlice[]>(() => {
@@ -102,8 +103,14 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = ({ summary })
     <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[14px] shadow-[var(--sh)] overflow-hidden">
       {/* Main Chart + Category Breakdown */}
       <div className="p-5 sm:p-6 flex flex-col md:flex-row items-center gap-6 md:gap-8">
-        {/* Hollowed Pie Chart (Donut) */}
-        <div className="relative w-[240px] h-[240px] sm:w-[260px] sm:h-[260px] shrink-0 flex items-center justify-center">
+        {/* Hollowed Pie Chart (Donut) with integrated month selector directly above */}
+        <div className="flex flex-col items-center gap-3 shrink-0">
+          {headerSlot && (
+            <div className="w-full flex items-center justify-center">
+              {headerSlot}
+            </div>
+          )}
+          <div className="relative w-[240px] h-[240px] sm:w-[260px] sm:h-[260px] shrink-0 flex items-center justify-center">
           <svg
             viewBox="-132 -132 264 264"
             className="w-full h-full exp-donut-svg"
@@ -191,6 +198,7 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = ({ summary })
                 : 'Spending − Income'}
             </text>
           </svg>
+          </div>
         </div>
 
         {/* Category Breakdown List (Amount & %) */}

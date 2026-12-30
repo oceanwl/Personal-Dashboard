@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { PriorityLevel, Workstream } from '../types/tracker';
+import { AppSelect } from './AppSelect';
 import { ModalShell } from './ModalShell';
 
 interface WorkstreamModalProps {
@@ -116,17 +117,19 @@ export const WorkstreamModal: React.FC<WorkstreamModalProps> = ({
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold text-[var(--text)]">Priority</label>
-            <select
+            <span className="text-xs font-semibold text-[var(--text)]">Priority</span>
+            <AppSelect
+              ariaLabel="Priority"
               value={priority}
-              onChange={(e) => setPriority(e.target.value as PriorityLevel)}
-              className="w-full h-10 px-3 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-[13px] text-[var(--text)] outline-none focus:border-[var(--accent)]"
-            >
-              <option value="critical">Critical</option>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
-            </select>
+              onChange={(next) => setPriority(next as PriorityLevel)}
+              variant="field"
+              options={[
+                { value: 'critical', label: 'Critical', dotColor: 'var(--crit)' },
+                { value: 'high', label: 'High', dotColor: 'var(--high)' },
+                { value: 'medium', label: 'Medium', dotColor: 'var(--med)' },
+                { value: 'low', label: 'Low', dotColor: 'var(--low)' },
+              ]}
+            />
           </div>
         </div>
 

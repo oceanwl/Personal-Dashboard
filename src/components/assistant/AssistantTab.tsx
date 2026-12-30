@@ -19,6 +19,7 @@ import {
   type AssistantModelId,
 } from '../../types/assistant';
 import type { AppTab, MobileTab } from '../../types/tracker';
+import { AppSelect } from '../AppSelect';
 
 interface AssistantTabProps {
   messages: AssistantMessage[];
@@ -142,85 +143,51 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
     }
   };
 
-  return (
-    <div className="w-full max-w-[820px] mx-auto h-full lg:h-auto flex flex-col gap-2.5 lg:gap-3 min-h-0">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-2 border-b border-[var(--border)] shrink-0">
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <span className="inline-flex items-center gap-2 min-w-0 shrink-0">
-            <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
-            <span className="font-display text-[13px] font-extrabold uppercase tracking-[0.06em] text-[var(--text)]">
-              AI Assistant
-            </span>
-          </span>
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={onClearChat}
-              disabled={busy}
-              className="sm:hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold text-[var(--muted)] hover:text-[var(--crit)] hover:bg-[var(--s2)] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Clear
-            </button>
-          )}
-        </div>
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="relative flex-1 sm:flex-none inline-flex items-center min-w-0" data-no-swipe>
-            <select
-              aria-label="AI model"
-              data-no-swipe
-              value={selectedModel}
-              disabled={busy}
-              onChange={(e) => onChangeModel(e.target.value as AssistantModelId)}
-              className="appearance-none w-full sm:w-auto max-w-full min-w-0 truncate bg-[var(--s2)] hover:bg-[var(--s3)] border border-[var(--border)] focus:border-[var(--accent)] outline-none rounded-lg pl-2.5 pr-8 py-1.5 sm:py-1 text-[13px] sm:text-[12px] font-semibold text-[var(--text)] cursor-pointer transition-colors disabled:opacity-50"
-            >
-              {ASSISTANT_MODEL_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label} ({opt.hint})
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              className="w-3.5 h-3.5 text-[var(--muted)] pointer-events-none absolute right-2.5"
-              aria-hidden="true"
-            />
-          </div>
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={onClearChat}
-              disabled={busy}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold text-[var(--muted)] hover:text-[var(--crit)] hover:bg-[var(--s2)] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Clear chat
-            </button>
-          )}
-        </div>
-      </div>
+  const selectedModelOption =
+    ASSISTANT_MODEL_OPTIONS.find((opt) => opt.id === selectedModel) ||
+    ASSISTANT_MODEL_OPTIONS[0];
 
-      {/* Chat Surface */}
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-[var(--sh)] flex flex-col flex-1 min-h-0 lg:flex-none lg:min-h-[540px] lg:max-h-[calc(100vh-175px)] overflow-hidden">
-        {/* Scrollable Message List */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-3.5 lg:p-5 space-y-4">
+  return (
+    <div className="w-full max-w-[820px] mx-auto h-full lg:h-auto flex flex-col min-h-0">
+      {/* Locked Chat Pillbox */}
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-[var(--sh)] flex flex-col flex-1 min-h-0 lg:flex-none lg:h-[calc(100vh-120px)] lg:min-h-[520px] lg:max-h-[760px] overflow-hidden">
+        {messages.length > 0 && (
+          <div className="px-3 py-1.5 border-b border-[var(--border)] flex items-center justify-end shrink-0">
+            <button
+              type="button"
+              onClick={onClearChat}
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold text-[var(--muted)] hover:text-[var(--crit)] hover:bg-[var(--s2)] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="sm:hidden">Clear</span>
+              <span className="hidden sm:inline">Clear chat</span>
+            </button>
+          </div>
+        )}
+
+        {/* Message / Empty State Area */}
+        <div
+          className={`flex-1 min-h-0 px-3 py-3 lg:p-5 ${
+            messages.length === 0
+              ? 'overflow-hidden flex flex-col justify-center'
+              : 'overflow-y-auto overscroll-y-contain space-y-4'
+          }`}
+        >
           {messages.length === 0 ? (
-            <div className="min-h-full flex flex-col items-center justify-center text-center py-6 px-2">
+            <div className="flex flex-col items-center justify-center text-center">
               <div
-                className="w-11 h-11 rounded-2xl flex items-center justify-center text-white mb-3"
+                className="w-10 h-10 rounded-2xl flex items-center justify-center text-white mb-2.5 shrink-0"
                 style={{
                   background: 'var(--accent)',
                   boxShadow: '0 4px 14px var(--a-ring)',
                 }}
               >
-                <Sparkles className="w-5 h-5" />
+                <Sparkles className="w-4.5 h-4.5" />
               </div>
-              <h2 className="font-display text-[16px] font-bold text-[var(--text)] mb-1">
+              <h2 className="font-display text-[15px] lg:text-[16px] font-bold text-[var(--text)] mb-3.5">
                 Ask or update anything
               </h2>
-              <p className="text-[12.5px] text-[var(--muted)] max-w-md mb-5">
-                Query your saved expenses, tasks, and calendar events—or tell me what to add, update, complete, or remove.
-              </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-lg">
                 {STARTER_PROMPTS.map((prompt) => (
                   <button
@@ -228,7 +195,7 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
                     type="button"
                     onClick={() => void handlePromptClick(prompt)}
                     disabled={busy}
-                    className="text-left px-3 py-2.5 rounded-xl bg-[var(--s2)] hover:bg-[var(--s3)] border border-[var(--border)] hover:border-[var(--bh)] text-[12.5px] font-medium text-[var(--text)] transition-colors cursor-pointer disabled:opacity-50"
+                    className="text-left px-3 py-2.5 rounded-xl bg-[var(--s2)] hover:bg-[var(--s3)] border border-[var(--border)] hover:border-[var(--bh)] text-[12.5px] font-medium text-[var(--text)] leading-snug transition-colors cursor-pointer disabled:opacity-50"
                   >
                     {prompt}
                   </button>
@@ -312,39 +279,84 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
           <div ref={endRef} />
         </div>
 
-        {/* Composer */}
+        {/* Composer with integrated model selector */}
         <form
           onSubmit={(e) => void handleSubmit(e)}
           data-no-swipe
-          className="border-t border-[var(--border)] bg-[var(--s2)]/60 p-2.5 lg:p-3 flex items-end gap-2"
+          className="border-t border-[var(--border)] bg-[var(--s2)]/60 px-2.5 pt-2 pb-2.5 lg:px-3 lg:pt-2 lg:pb-3 flex flex-col gap-1.5 shrink-0"
         >
-          <textarea
-            ref={textareaRef}
-            data-no-swipe
-            rows={1}
-            value={draft}
-            onChange={(e) => {
-              setDraft(e.target.value);
-              e.target.style.height = 'auto';
-              e.target.style.height = `${Math.min(120, e.target.scrollHeight)}px`;
-            }}
-            onKeyDown={handleKeyDown}
-            disabled={busy}
-            placeholder="Ask about your data or request a change…"
-            className="flex-1 resize-none rounded-xl bg-[var(--input-bg)] border border-[var(--border)] focus:border-[var(--accent)] outline-none px-3 py-2 text-[13px] text-[var(--text)] placeholder:text-[var(--light)] leading-snug max-h-[120px] disabled:opacity-60"
-          />
-          <button
-            type="submit"
-            disabled={busy || !draft.trim()}
-            aria-label="Send message"
-            className="w-10 h-10 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
-          >
-            {busy ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Send className="w-4 h-4" />
-            )}
-          </button>
+          <div className="flex items-center px-1">
+            <AppSelect
+              ariaLabel="Powered by AI model"
+              value={selectedModel}
+              disabled={busy}
+              onChange={(next) => onChangeModel(next as AssistantModelId)}
+              options={ASSISTANT_MODEL_OPTIONS.map((opt) => ({
+                value: opt.id,
+                label: opt.label,
+                hint: opt.hint,
+              }))}
+              variant="inline"
+              align="left"
+              menuMinWidth={248}
+              className="max-w-full"
+              renderTrigger={({ open }) => (
+                <span
+                  className={`inline-flex items-center gap-1 text-[11px] font-medium transition-colors max-w-full ${
+                    open
+                      ? 'text-[var(--accent)]'
+                      : 'text-[var(--muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <span className="truncate">
+                    Powered by{' '}
+                    <span
+                      className={`font-semibold ${
+                        open ? 'text-[var(--accent)]' : 'text-[var(--text)]'
+                      }`}
+                    >
+                      {selectedModelOption.label}
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className={`w-3 h-3 shrink-0 opacity-75 transition-transform duration-150 ${
+                      open ? 'rotate-180 text-[var(--accent)]' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </span>
+              )}
+            />
+          </div>
+          <div className="flex items-end gap-2">
+            <textarea
+              ref={textareaRef}
+              data-no-swipe
+              rows={1}
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                e.target.style.height = 'auto';
+                e.target.style.height = `${Math.min(120, e.target.scrollHeight)}px`;
+              }}
+              onKeyDown={handleKeyDown}
+              disabled={busy}
+              placeholder="Ask about your data or request a change…"
+              className="flex-1 resize-none rounded-xl bg-[var(--input-bg)] border border-[var(--border)] focus:border-[var(--accent)] outline-none px-3 py-2 text-[13px] text-[var(--text)] placeholder:text-[var(--light)] leading-snug max-h-[120px] disabled:opacity-60"
+            />
+            <button
+              type="submit"
+              disabled={busy || !draft.trim()}
+              aria-label="Send message"
+              className="w-10 h-10 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              {busy ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Send className="w-4 h-4" />
+              )}
+            </button>
+          </div>
         </form>
       </div>
     </div>

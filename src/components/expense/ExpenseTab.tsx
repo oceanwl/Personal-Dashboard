@@ -1,11 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowUpDown,
   Check,
-  ChevronLeft,
-  ChevronRight,
+  ChevronDown,
   Pencil,
   Plus,
-  Receipt,
   Trash2,
   X,
 } from 'lucide-react';
@@ -22,8 +21,8 @@ import {
   inferExpenseCategory,
   makeExpenseId,
   round2,
-  shiftMonthKey,
 } from '../../utils/expense';
+import { AppSelect } from '../AppSelect';
 import { ExpenseDonutChart } from './ExpenseDonutChart';
 
 interface ExpenseTabProps {
@@ -63,6 +62,7 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
   const [remarkInput, setRemarkInput] = useState('');
   const [categoryInput, setCategoryInput] = useState<ExpenseCategory>('Others');
   const [categoryTouched, setCategoryTouched] = useState(false);
+  const [sortBy, setSortBy] = useState<'latest' | 'earliest' | 'highest' | 'lowest'>('latest');
 
   // Inline edit state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -231,56 +231,71 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
       Number.isFinite(Number(normalizeAmountText(editAmount))) &&
       Number(normalizeAmountText(editAmount)) < 0);
 
+  const monthSelectOptions = useMemo(
+    () => monthOptions.map((mk) => ({ value: mk, label: formatMonthLabel(mk) })),
+    [monthOptions]
+  );
+
+  const categorySelectOptions = useMemo(
+    () => EXPENSE_CATEGORIES.map((c) => ({ value: c.key, label: c.key, dotColor: c.color })),
+    []
+  );
+
+  const sortSelectOptions = useMemo(
+    () => [
+      { value: 'latest', label: 'Latest' },
+      { value: 'earliest', label: 'Earliest' },
+      { value: 'highest', label: 'Highest' },
+      { value: 'lowest', label: 'Lowest' },
+    ],
+    []
+  );
+
+  const displayedEntries = useMemo(() => {
+    const list = [...summary.sortedEntries];
+    if (sortBy === 'earliest') {
+      list.sort((a, b) => {
+        const byDate = a.date.localeCompare(b.date);
+        if (byDate !== 0) return byDate;
+        return (a.createdAt || 0) - (b.createdAt || 0);
+      });
+    } else if (sortBy === 'highest') {
+      list.sort((a, b) => {
+        const byAmt = b.amount - a.amount;
+        if (byAmt !== 0) return byAmt;
+        const byDate = b.date.localeCompare(a.date);
+        if (byDate !== 0) return byDate;
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      });
+    } else if (sortBy === 'lowest') {
+      list.sort((a, b) => {
+        const byAmt = a.amount - b.amount;
+        if (byAmt !== 0) return byAmt;
+        const byDate = b.date.localeCompare(a.date);
+        if (byDate !== 0) return byDate;
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      });
+    }
+    return list;
+  }, [summary.sortedEntries, sortBy]);
+
+  const monthPicker = (
+    <AppSelect
+      ariaLabel="Select month"
+      value={selectedMonth}
+      onChange={handleMonthChange}
+      options={monthSelectOptions}
+      variant="inline"
+      align="center"
+      menuMinWidth={188}
+      className="text-[14px] font-bold text-[var(--text)] hover:text-[var(--accent)] px-1.5 py-0.5"
+    />
+  );
+
   return (
     <div className="flex flex-col gap-4 max-w-[820px] mx-auto pb-4">
-      {/* 1. Month Dropdown Header */}
-      <div className="flex flex-wrap items-center justify-center lg:justify-between gap-3">
-        <div className="hidden lg:flex items-center gap-2">
-          <Receipt className="w-4 h-4 text-[var(--muted)] shrink-0" aria-hidden="true" />
-          <h1 className="font-display text-[15px] font-extrabold uppercase tracking-[0.06em] text-[var(--text)]">
-            Expense
-          </h1>
-          <span className="text-xs font-mono-num text-[var(--muted)]">
-            ({summary.sortedEntries.length})
-          </span>
-        </div>
-
-        <div className="flex items-center justify-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => handleMonthChange(shiftMonthKey(selectedMonth, -1))}
-            aria-label="Previous month"
-            className="w-9 h-9 rounded-[10px] border border-[var(--border)] bg-[var(--s2)] hover:bg-[var(--surface)] hover:border-[var(--bh)] flex items-center justify-center text-[var(--muted)] hover:text-[var(--text)] cursor-pointer transition-colors"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-
-          <select
-            aria-label="Select month"
-            value={selectedMonth}
-            onChange={(e) => handleMonthChange(e.target.value)}
-            className="exp-select h-9 pl-3 pr-8 text-[13px] font-bold min-w-[164px]"
-          >
-            {monthOptions.map((mk) => (
-              <option key={mk} value={mk}>
-                {formatMonthLabel(mk)}
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            onClick={() => handleMonthChange(shiftMonthKey(selectedMonth, 1))}
-            aria-label="Next month"
-            className="w-9 h-9 rounded-[10px] border border-[var(--border)] bg-[var(--s2)] hover:bg-[var(--surface)] hover:border-[var(--bh)] flex items-center justify-center text-[var(--muted)] hover:text-[var(--text)] cursor-pointer transition-colors"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* 2. Hollowed Pie Chart (center = net spending - income, bottom = surplus/offset) */}
-      <ExpenseDonutChart summary={summary} />
+      {/* 1. Hollowed Pie Chart with embedded month selector */}
+      <ExpenseDonutChart summary={summary} headerSlot={monthPicker} />
 
       {/* 3. Entry Area (Date, Amount in SGD, Category, Remarks) */}
       <form
@@ -346,7 +361,7 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
           </div>
 
           {/* Category */}
-          <label className="sm:col-span-4 flex flex-col gap-1">
+          <div className="sm:col-span-4 flex flex-col gap-1">
             <span className="text-[11px] font-semibold text-[var(--muted)]">
               Category
             </span>
@@ -358,22 +373,19 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
                 Income / Offset
               </div>
             ) : (
-              <select
+              <AppSelect
+                ariaLabel="Category"
                 value={categoryInput}
-                onChange={(e) => {
-                  setCategoryInput(e.target.value as ExpenseCategory);
+                onChange={(next) => {
+                  setCategoryInput(next as ExpenseCategory);
                   setCategoryTouched(true);
                 }}
-                className="exp-select h-10 pl-3 pr-8 text-[12.5px] font-semibold"
-              >
-                {EXPENSE_CATEGORIES.map((c) => (
-                  <option key={c.key} value={c.key}>
-                    {c.key}
-                  </option>
-                ))}
-              </select>
+                options={categorySelectOptions}
+                variant="field"
+                className="text-[12.5px] font-semibold"
+              />
             )}
-          </label>
+          </div>
 
           {/* Remarks + Submit */}
           <div className="sm:col-span-12 flex flex-col sm:flex-row gap-2.5 sm:items-end pt-0.5">
@@ -406,24 +418,61 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
         </div>
       </form>
 
-      {/* 4. Consolidated Monthly List (Latest top to Oldest bottom) */}
+      {/* 4. Consolidated Monthly List */}
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[14px] shadow-[var(--sh)] overflow-hidden">
         <div className="px-4 sm:px-5 py-3 border-b border-[var(--border)] flex items-center justify-between gap-2 bg-[var(--s2)]/60">
           <h2 className="font-display text-xs font-extrabold uppercase tracking-[0.06em] text-[var(--muted)]">
             {formatMonthLabel(selectedMonth)} Entries
           </h2>
-          <span className="text-[11.5px] text-[var(--muted)] font-mono-num">
-            {summary.sortedEntries.length} item{summary.sortedEntries.length === 1 ? '' : 's'} · latest first
-          </span>
+          <AppSelect
+            ariaLabel="Sort entries by"
+            value={sortBy}
+            onChange={(next) =>
+              setSortBy(next as 'latest' | 'earliest' | 'highest' | 'lowest')
+            }
+            options={sortSelectOptions}
+            variant="compact"
+            align="right"
+            menuMinWidth={150}
+            className="h-7 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[11.5px] font-medium text-[var(--muted)] hover:border-[var(--bh)] hover:text-[var(--text)] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            renderTrigger={({ open, selected }) => (
+              <span className="inline-flex items-center gap-1.5">
+                <ArrowUpDown className="w-3 h-3 shrink-0 text-[var(--muted)]" aria-hidden="true" />
+                <span>
+                  Sort by{' '}
+                  <span className="font-semibold text-[var(--text)]">
+                    {selected?.label || 'Latest'}
+                  </span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                    open ? 'rotate-180 text-[var(--accent)]' : 'text-[var(--muted)]'
+                  }`}
+                  aria-hidden="true"
+                />
+              </span>
+            )}
+          />
         </div>
 
-        {summary.sortedEntries.length === 0 ? (
+        {displayedEntries.length === 0 ? (
           <div className="py-10 px-4 text-center text-xs text-[var(--muted)]">
             No entries recorded for {formatMonthLabel(selectedMonth)}.
           </div>
         ) : (
-          <ul className="divide-y divide-[var(--border)]/80">
-            {summary.sortedEntries.map((entry) => {
+          <>
+            <div className="px-4 sm:px-5 py-2 border-b border-[var(--border)]/80 bg-[var(--s2)]/35 flex items-center justify-between gap-3 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--light)]">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-[48px] shrink-0">Date</span>
+                <span>Items</span>
+              </div>
+              <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                <span className="text-right">S$</span>
+                <span className="w-[58px] shrink-0" aria-hidden="true" />
+              </div>
+            </div>
+            <ul className="divide-y divide-[var(--border)]/80">
+              {displayedEntries.map((entry) => {
               const isIncome = entry.amount < 0;
               const isEditing = editingId === entry.id;
 
@@ -472,18 +521,17 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
                           Income / Offset
                         </div>
                       ) : (
-                        <select
-                          value={editCategory}
-                          onChange={(e) => setEditCategory(e.target.value as ExpenseCategory)}
-                          aria-label="Edit category"
-                          className="sm:col-span-3 exp-select h-9 pl-2.5 pr-7 text-xs font-semibold"
-                        >
-                          {EXPENSE_CATEGORIES.map((c) => (
-                            <option key={c.key} value={c.key}>
-                              {c.key}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="sm:col-span-3">
+                          <AppSelect
+                            ariaLabel="Edit category"
+                            value={editCategory}
+                            onChange={(next) => setEditCategory(next as ExpenseCategory)}
+                            options={categorySelectOptions}
+                            variant="field-sm"
+                            menuMinWidth={184}
+                            className="font-semibold"
+                          />
+                        </div>
                       )}
                       <input
                         type="text"
@@ -583,7 +631,8 @@ export const ExpenseTab: React.FC<ExpenseTabProps> = ({
                 </li>
               );
             })}
-          </ul>
+            </ul>
+          </>
         )}
       </div>
     </div>

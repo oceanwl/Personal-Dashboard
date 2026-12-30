@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Layers, Plus } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { SignInScreen, WorkspaceSetupScreen } from './components/AuthGate';
 import { AssistantTab } from './components/assistant/AssistantTab';
@@ -2578,27 +2577,6 @@ export default function App() {
   // Render Task Tracker view (used on Desktop Tracker & Mobile Tasks tab)
   const renderTrackerWorkspace = (isMobile: boolean) => (
     <div className="flex flex-col gap-3.5">
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
-        <span className="inline-flex items-center gap-1.5">
-          <Layers className="w-4 h-4 text-[var(--muted)] shrink-0" aria-hidden="true" />
-          <span className="font-display text-[13px] font-extrabold uppercase tracking-[0.06em] text-[var(--text)]">
-            Workstreams
-          </span>
-          <span className="font-mono-num text-[12px] text-[var(--muted)]">
-            ({activeWorkstreamsList.length})
-          </span>
-        </span>
-        <button
-          type="button"
-          onClick={() => setWsModalState({ open: true, editingWs: null })}
-          title="Add Workstream"
-          aria-label="Add Workstream"
-          className="w-7 h-7 rounded-lg text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer transition-colors shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-        </button>
-      </div>
-
       {!activeWs ? (
         <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-8 text-center shadow-[var(--sh)]">
           <p className="text-sm text-[var(--muted)] mb-3">
@@ -2618,6 +2596,7 @@ export default function App() {
             ws={activeWs}
             workstreams={data.workstreams}
             onSelectWs={selectWs}
+            onAdd={() => setWsModalState({ open: true, editingWs: null })}
             onEdit={() => setWsModalState({ open: true, editingWs: activeWs })}
             onDelete={() => handleDeleteWs(activeWs)}
             onArchive={() => handleArchiveWs(activeWs.id)}
@@ -2681,8 +2660,10 @@ export default function App() {
       activePrepEvent={activePrepEvent}
       isSyncing={isSyncing}
       dragCtx={dragCtx}
-      onPrevMonth={prevCalMonth}
-      onNextMonth={nextCalMonth}
+      onSelectMonth={(year, month) => {
+        setCalYear(year);
+        setCalMonth(month);
+      }}
       onJumpToday={jumpToday}
       onSelectDate={selectCalDate}
       onToggleCalEnabled={handleToggleCalEnabled}

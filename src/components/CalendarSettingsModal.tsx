@@ -8,6 +8,8 @@ import type {
   Workstream,
 } from '../types/tracker';
 import { getNonAccentPalette, resolveCalStyle, TRACKER_CAL_KEY } from '../utils/colors';
+import { PRIORITY_COLOR_VAR } from '../utils/dates';
+import { AppSelect } from './AppSelect';
 import { ModalShell } from './ModalShell';
 
 interface CalendarSettingsModalProps {
@@ -328,29 +330,39 @@ export const CalendarSettingsModal: React.FC<CalendarSettingsModalProps> = ({
           <span className="text-xs font-semibold text-[var(--text)]">
             Upload .ics / .zip Calendar File(s)
           </span>
-          <select
+          <AppSelect
+            ariaLabel="Import mode"
             value={impMode}
-            onChange={(e) => setImpMode(e.target.value as 'events' | 'tasks')}
-            className="h-7 px-2 rounded-md border border-[var(--border)] bg-[var(--s2)] text-[11px] text-[var(--text)] outline-none"
-          >
-            <option value="events">Display as Calendar</option>
-            <option value="tasks">Import as Tasks</option>
-          </select>
+            onChange={(next) => setImpMode(next as 'events' | 'tasks')}
+            variant="compact"
+            align="right"
+            menuMinWidth={176}
+            options={[
+              { value: 'events', label: 'Display as Calendar' },
+              { value: 'tasks', label: 'Import as Tasks' },
+            ]}
+          />
         </div>
 
         {impMode === 'tasks' && (
-          <select
+          <AppSelect
+            ariaLabel="Target workstream"
             value={targetWsId}
-            onChange={(e) => setTargetWsId(e.target.value)}
-            className="w-full h-9 px-3 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-xs text-[var(--text)] outline-none"
-          >
-            {activeWs.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-            <option value="__new__">+ Create &quot;Imported Calendar&quot; Workstream</option>
-          </select>
+            onChange={setTargetWsId}
+            variant="field-sm"
+            options={[
+              ...activeWs.map((w) => ({
+                value: w.id,
+                label: w.name,
+                dotColor: PRIORITY_COLOR_VAR[w.priority] || 'var(--accent)',
+              })),
+              {
+                value: '__new__',
+                label: '+ Create "Imported Calendar" Workstream',
+                group: 'New',
+              },
+            ]}
+          />
         )}
 
         <div

@@ -4,7 +4,6 @@ import {
   Cloud,
   CloudUpload,
   Download,
-  LayoutGrid,
   ListChecks,
   Loader2,
   LogOut,
@@ -99,7 +98,17 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     <header className="bg-[var(--surface)] border-b border-[var(--border)] pt-safe sticky top-0 z-50 shrink-0">
       <div className="mt-[3mm] px-3 lg:px-4 h-12 lg:h-[54px] flex items-center justify-between gap-2 lg:gap-3">
       {/* Left: Brand + Desktop Tabs */}
-      {!mobileSearchOpen && (
+      {!mobileSearchOpen && (() => {
+        const activeMeta =
+          appTab === 'expense'
+            ? { label: 'Expense', Icon: Receipt }
+            : appTab === 'calendar'
+              ? { label: 'Calendar', Icon: CalendarIcon }
+              : appTab === 'assistant'
+                ? { label: 'AI Assistant', Icon: Sparkles }
+                : { label: 'Tasks', Icon: ListChecks };
+        const ActiveTabIcon = activeMeta.Icon;
+        return (
         <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-none lg:shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <div
@@ -109,10 +118,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 boxShadow: '0 2px 8px var(--a-ring)',
               }}
             >
-              <LayoutGrid className="w-3.5 h-3.5" />
+              <ActiveTabIcon className="w-3.5 h-3.5" />
             </div>
-            <span className="font-display text-[14px] font-bold tracking-tight truncate">
-              Productivity Tools
+            <span className="font-display text-[15px] font-bold tracking-tight truncate">
+              {activeMeta.label}
             </span>
           </div>
 
@@ -163,11 +172,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               }`}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              AI
+              AI Assistant
             </button>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Center: Global Search (Always visible on desktop, expandable on mobile) */}
       <div

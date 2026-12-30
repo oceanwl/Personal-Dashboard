@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Task, TaskStatus, Workstream } from '../types/tracker';
+import { PRIORITY_COLOR_VAR } from '../utils/dates';
+import { AppSelect } from './AppSelect';
 import { ModalShell } from './ModalShell';
 
 interface TaskModalProps {
@@ -93,20 +95,20 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       <form id="task-modal-form" onSubmit={handleSubmit} className="flex flex-col gap-3">
         {!editingTask && allowWsChoice && activeWs.length > 1 && (
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold text-[var(--text)]">
+            <span className="text-xs font-semibold text-[var(--text)]">
               Workstream
-            </label>
-            <select
+            </span>
+            <AppSelect
+              ariaLabel="Workstream"
               value={wsId}
-              onChange={(e) => setWsId(e.target.value)}
-              className="w-full h-10 px-3 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-[13px] text-[var(--text)] outline-none focus:border-[var(--accent)]"
-            >
-              {activeWs.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
+              onChange={setWsId}
+              variant="field"
+              options={activeWs.map((w) => ({
+                value: w.id,
+                label: w.name,
+                dotColor: PRIORITY_COLOR_VAR[w.priority] || 'var(--accent)',
+              }))}
+            />
           </div>
         )}
 
@@ -143,16 +145,18 @@ export const TaskModal: React.FC<TaskModalProps> = ({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold text-[var(--text)]">Status</label>
-            <select
+            <span className="text-xs font-semibold text-[var(--text)]">Status</span>
+            <AppSelect
+              ariaLabel="Status"
               value={status}
-              onChange={(e) => setStatus(e.target.value as TaskStatus)}
-              className="w-full h-10 px-3 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-[13px] text-[var(--text)] outline-none focus:border-[var(--accent)]"
-            >
-              <option value="not-started">Not Started</option>
-              <option value="in-progress">In Progress</option>
-              <option value="done">Done</option>
-            </select>
+              onChange={(next) => setStatus(next as TaskStatus)}
+              variant="field"
+              options={[
+                { value: 'not-started', label: 'Not Started', dotColor: 'var(--st-ns-fg)' },
+                { value: 'in-progress', label: 'In Progress', dotColor: 'var(--st-ip-fg)' },
+                { value: 'done', label: 'Done', dotColor: 'var(--st-dn-fg)' },
+              ]}
+            />
           </div>
         </div>
 

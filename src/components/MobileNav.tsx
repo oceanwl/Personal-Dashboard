@@ -12,7 +12,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onChangeTab }) 
     { key: 'expense', label: 'Expense', Icon: Receipt },
     { key: 'tasks', label: 'Tasks', Icon: ListChecks },
     { key: 'calendar', label: 'Calendar', Icon: CalendarIcon },
-    { key: 'assistant', label: 'AI', Icon: Sparkles },
+    { key: 'assistant', label: 'AI Assistant', Icon: Sparkles },
   ];
 
   const activeIndex = Math.max(0, tabs.findIndex((t) => t.key === activeTab));
@@ -46,7 +46,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onChangeTab }) 
                   active ? 'scale-105' : 'scale-100'
                 }`}
               />
-              <span className={`text-[10px] tracking-tight ${active ? 'font-bold' : 'font-medium'}`}>
+              <span className={`text-[10px] tracking-tight whitespace-nowrap ${active ? 'font-bold' : 'font-medium'}`}>
                 {label}
               </span>
             </button>
