@@ -9,7 +9,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { runAssistantTurn } from './server/aiAssistant.ts';
-import { verifyFirebaseIdToken } from './server/firebaseAuth.ts';
+import { verifySupabaseAccessToken } from './server/supabaseAuth.ts';
 
 interface SyncedThemeConfig {
   mode: string;
@@ -476,7 +476,7 @@ async function main() {
 
   app.post('/api/assistant', async (req: Request, res: Response) => {
     try {
-      await verifyFirebaseIdToken(req.headers.authorization);
+      await verifySupabaseAccessToken(req.headers.authorization);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unauthorized';
       res.status(401).json({ error: message });

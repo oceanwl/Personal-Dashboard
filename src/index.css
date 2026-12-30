@@ -224,6 +224,16 @@ body {
   }
 }
 
+.assistant-composer-textarea::placeholder {
+  font-size: clamp(10px, 2.85vw, 12px);
+}
+
+@media (min-width: 640px) {
+  .assistant-composer-textarea::placeholder {
+    font-size: 13px;
+  }
+}
+
 /* ── Expense Tracker Charts & Controls ─────────────────────────────────── */
 :root {
   --exp-pos: #059669;

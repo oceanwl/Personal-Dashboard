@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import { SignInScreen, WorkspaceSetupScreen } from './components/AuthGate';
 import { AssistantTab } from './components/assistant/AssistantTab';
 import { CalendarSettingsModal } from './components/CalendarSettingsModal';
@@ -18,21 +17,34 @@ import { TopHeader } from './components/TopHeader';
 import { WorkstreamCard } from './components/WorkstreamCard';
 import { WorkstreamModal } from './components/WorkstreamModal';
 import {
+  claimLegacyWorkspaceIfNeeded,
   createSyncBaseline,
+  fetchCloudWorkspace,
   initializeCloudWorkspace,
   loadExistingSeedOrLocalData,
-  subscribeCloudWorkspace,
+  loadLocalWorkspaceCache,
+  saveLocalWorkspaceCache,
   syncWorkspaceDiffToCloud,
   type CloudSyncBaseline,
   type CloudWorkspaceSnapshot,
 } from './services/cloudSync';
 import {
+  createExpenseSyncBaseline,
+  fetchCloudExpenses,
   loadLocalExpenseCache,
   saveCloudExpenses,
   saveLocalExpenseCache,
-  subscribeCloudExpenses,
+  type ExpenseSyncBaseline,
 } from './services/expenseSync';
-import { auth, signInWithGoogle, signOutUser } from './services/firebase';
+import {
+  getSupabaseAccessToken,
+  isSupabaseConfigured,
+  sendEmailMagicLink,
+  signOutSupabase,
+  supabase,
+  verifyEmailOtpCode,
+  type SupabaseAuthUser,
+} from './services/supabase';
 import {
   EMPTY_TRACKER_DATA,
   extractSyncedPayload,
@@ -75,9 +87,7 @@ import type {
 import {
   buildAssistantHeaders,
   formatAssistantErrorMessage,
-  formatExportErrorMessage,
   resolveAssistantEndpoint,
-  resolveExportDataEndpoint,
 } from './utils/api';
 import { applyAssistantActions, buildAssistantSnapshot } from './utils/assistantActions';
 import { applyThemeToDom, pickCalMetaDefaults } from './utils/colors';
@@ -131,7 +141,7 @@ function shouldIgnoreSwipeStart(target: EventTarget | null, boundary: HTMLElemen
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<SupabaseAuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
@@ -158,7 +168,6 @@ export default function App() {
     }
     return DEFAULT_ASSISTANT_MODEL;
   });
-  const [exportingSupabase, setExportingSupabase] = useState(false);
   const assistantMessagesRef = useRef<AssistantMessage[]>(assistantMessages);
   assistantMessagesRef.current = assistantMessages;
   const mobilePagerTrackRef = useRef<HTMLDivElement>(null);
@@ -172,10 +181,10 @@ export default function App() {
     locked: 'x' | 'y' | null;
   } | null>(null);
 
-  const [expenseData, setExpenseData] = useState<ExpenseData>(() =>
-    loadLocalExpenseCache()
+  const [expenseData, setExpenseData] = useState<ExpenseData>(
+    () => loadLocalExpenseCache().data
   );
-  const expenseDocExistsRef = useRef(false);
+  const expenseBaselineRef = useRef<ExpenseSyncBaseline | null>(null);
   const expenseLatestRef = useRef<ExpenseData>(expenseData);
   const expensePendingRef = useRef(false);
   const expenseWritingRef = useRef(false);
@@ -256,7 +265,9 @@ export default function App() {
   const syncTimerRef = useRef<number | null>(null);
   const hasAutoSyncedOnOpenRef = useRef<boolean>(false);
   const latestUidRef = useRef<string | null>(null);
-  latestUidRef.current = user?.uid ?? null;
+  const latestEmailRef = useRef<string | null>(null);
+  latestUidRef.current = user?.id ?? null;
+  latestEmailRef.current = user?.email ?? null;
 
   const prevCommittedRef = useRef<{
     payload: SyncedWorkspacePayload;
@@ -283,14 +294,17 @@ export default function App() {
   }, []);
 
   const applyCloudSnapshot = useCallback(
-    (remoteState: Partial<TrackerData>, isInitial = false) => {
+    (remoteState: Partial<TrackerData>, isInitial = false, userId = '') => {
       isRemoteUpdateRef.current = true;
       setData((prev) => {
         const merged = mergeRemoteWithLocalView(remoteState, prev, isInitial);
         const synced = extractSyncedPayload(merged);
         lastSyncedStrRef.current = JSON.stringify(synced);
-        cloudBaselineRef.current = createSyncBaseline(merged);
+        cloudBaselineRef.current = createSyncBaseline(merged, userId);
         saveThemePrefsSync(merged.themeCfg);
+        if (userId) {
+          saveLocalWorkspaceCache(userId, merged, false);
+        }
         prevCommittedRef.current = {
           payload: synced,
           wsId: merged.workstreams[merged.wsIdx]?.id,
@@ -304,8 +318,12 @@ export default function App() {
 
   const flushCloudSync = useCallback(async () => {
     const uid = latestUidRef.current;
+    const email = latestEmailRef.current;
     const baseline = cloudBaselineRef.current;
     if (!uid || !baseline || !hasPendingLocalSyncRef.current || isCloudWritingRef.current) {
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
       return;
     }
     if (syncTimerRef.current) {
@@ -316,12 +334,13 @@ export default function App() {
     const targetStr = JSON.stringify(extractSyncedPayload(snapshot));
     if (targetStr === lastSyncedStrRef.current) {
       hasPendingLocalSyncRef.current = false;
+      saveLocalWorkspaceCache(uid, snapshot, false);
       return;
     }
     isCloudWritingRef.current = true;
     let shouldRetry = false;
     try {
-      const nextBaseline = await syncWorkspaceDiffToCloud(uid, baseline, snapshot);
+      const nextBaseline = await syncWorkspaceDiffToCloud(uid, email, baseline, snapshot);
       cloudBaselineRef.current = nextBaseline;
       lastSyncedStrRef.current = targetStr;
       shouldRetry =
@@ -340,94 +359,278 @@ export default function App() {
     }
   }, [showToast]);
 
-  // Auth state readiness gate
+  // Supabase Auth session readiness gate
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+    if (!supabase) {
+      setAuthReady(true);
+      setUser(null);
+      return;
+    }
+    let active = true;
+    const resetSignedOutState = () => {
+      setReady(false);
+      setNeedsSetup(false);
+      cloudBaselineRef.current = null;
+      hasPendingLocalSyncRef.current = false;
+      isCloudWritingRef.current = false;
+      lastSyncedStrRef.current = '';
+      expenseBaselineRef.current = null;
+      expensePendingRef.current = false;
+      undoStackRef.current = [];
+      setCanUndo(false);
+      hasAutoSyncedOnOpenRef.current = false;
+    };
+
+    void supabase.auth
+      .getSession()
+      .then(({ data: sessionData, error }) => {
+        if (!active) return;
+        const nextUser = sessionData.session?.user ?? null;
+        setUser(nextUser);
+        setAuthReady(true);
+        if (error) {
+          setAuthError(error.message);
+        }
+        if (!nextUser) {
+          resetSignedOutState();
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthReady(true);
+      });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      const nextUser = session?.user ?? null;
       setUser(nextUser);
       setAuthReady(true);
-      setAuthError(null);
-      if (!nextUser) {
-        setReady(false);
-        setNeedsSetup(false);
-        cloudBaselineRef.current = null;
-        hasPendingLocalSyncRef.current = false;
-        isCloudWritingRef.current = false;
-        lastSyncedStrRef.current = '';
-        undoStackRef.current = [];
-        setCanUndo(false);
-        hasAutoSyncedOnOpenRef.current = false;
+      if (nextUser) {
+        setAuthError(null);
+      } else {
+        resetSignedOutState();
       }
     });
-    return () => unsubscribe();
+
+    return () => {
+      active = false;
+      authListener.subscription.unsubscribe();
+    };
   }, []);
 
-  // Real-time Firestore workspace listener (gated on authenticated user)
-  const userUid = user?.uid ?? null;
+  const userUid = user?.id ?? null;
+  const userEmail = user?.email ?? null;
+
+  const hydrateFromCloudSnapshot = useCallback(
+    (
+      uid: string,
+      cloudState: CloudWorkspaceSnapshot,
+      isInitial: boolean
+    ) => {
+      const savedPrefs = isInitial ? loadLocalViewPrefs() : null;
+      const incomingState: Partial<TrackerData> = {
+        version: cloudState.version,
+        workstreams: cloudState.workstreams,
+        icsEvents: cloudState.icsEvents,
+        calMeta: cloudState.calMeta,
+        icsFeeds: cloudState.icsFeeds,
+        meetingBriefs: cloudState.meetingBriefs,
+        lastAutoSync: cloudState.lastAutoSync,
+        themeCfg: cloudState.themeCfg,
+        ...(savedPrefs || {}),
+      };
+      const incomingStr = JSON.stringify(
+        extractSyncedPayload(hydrateTrackerData(incomingState))
+      );
+      if (isInitial || incomingStr !== lastSyncedStrRef.current) {
+        applyCloudSnapshot(incomingState, isInitial, uid);
+      }
+    },
+    [applyCloudSnapshot]
+  );
+
+  const flushExpenseSync = useCallback(async () => {
+    if (
+      !userUid ||
+      expenseWritingRef.current ||
+      !expensePendingRef.current ||
+      (typeof navigator !== 'undefined' && !navigator.onLine)
+    ) {
+      return;
+    }
+    if (expenseTimerRef.current !== null) {
+      window.clearTimeout(expenseTimerRef.current);
+      expenseTimerRef.current = null;
+    }
+    expensePendingRef.current = false;
+    expenseWritingRef.current = true;
+    try {
+      const nextBaseline = await saveCloudExpenses(
+        userUid,
+        expenseLatestRef.current,
+        expenseBaselineRef.current
+      );
+      expenseBaselineRef.current = nextBaseline;
+    } catch {
+      expensePendingRef.current = true;
+      showToast('Failed to save expense changes — will retry', 'error');
+    } finally {
+      expenseWritingRef.current = false;
+    }
+  }, [userUid, showToast]);
+
+  // Initial Supabase load, legacy verified-email migration, offline cache replay & online/focus sync
   useEffect(() => {
     if (!authReady || !userUid) return;
-    let firstEmit = true;
+    let cancelled = false;
 
-    const unsubscribe = subscribeCloudWorkspace(userUid, {
-      onSnapshot: (cloudState: CloudWorkspaceSnapshot) => {
-        if (!cloudState.metaExists) {
-          setNeedsSetup(true);
+    const loadAllFromSupabase = async (isInitial: boolean) => {
+      const localWs = loadLocalWorkspaceCache(userUid);
+      const localExp = loadLocalExpenseCache(userUid);
+
+      if (isInitial) {
+        if (localExp.data.entries.length > 0 || localExp.dirty) {
+          setExpenseData(localExp.data);
+          expenseLatestRef.current = localExp.data;
+          expenseBaselineRef.current = createExpenseSyncBaseline(userUid, localExp.data);
+        }
+        if (localWs.data) {
+          applyCloudSnapshot(localWs.data, true, userUid);
+          if (localWs.dirty) {
+            hasPendingLocalSyncRef.current = true;
+          }
+          setNeedsSetup(false);
           setReady(true);
-          firstEmit = false;
+        }
+        if (localExp.dirty) {
+          expensePendingRef.current = true;
+        }
+      }
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (isInitial && !localWs.data) {
+          const fallbackSeed = await loadExistingSeedOrLocalData();
+          if (!cancelled) {
+            applyCloudSnapshot(fallbackSeed, true, userUid);
+            setNeedsSetup(false);
+            setReady(true);
+          }
+        }
+        return;
+      }
+
+      try {
+        let cloudWs = await fetchCloudWorkspace(userUid);
+        if (cancelled) return;
+
+        if (!cloudWs.metaExists) {
+          try {
+            const claimRes = await claimLegacyWorkspaceIfNeeded();
+            if (cancelled) return;
+            if (claimRes.claimed) {
+              cloudWs = await fetchCloudWorkspace(userUid);
+              if (cancelled) return;
+              showToast('Imported your exported data to your Supabase account');
+            }
+          } catch {
+            // If claim RPC is unavailable or not found, fall through to setup screen
+          }
+        }
+
+        if (!cloudWs.metaExists) {
+          if (localWs.data && localWs.dirty) {
+            const baseline = await initializeCloudWorkspace(
+              userUid,
+              userEmail,
+              localWs.data,
+              false,
+              localExp.data.selectedMonth
+            );
+            if (cancelled) return;
+            cloudBaselineRef.current = baseline;
+            hasPendingLocalSyncRef.current = false;
+            setNeedsSetup(false);
+            setReady(true);
+          } else {
+            setNeedsSetup(true);
+            setReady(true);
+          }
           return;
         }
+
         setNeedsSetup(false);
-        if (!firstEmit && (hasPendingLocalSyncRef.current || isCloudWritingRef.current)) {
-          return;
+
+        if (isInitial && localWs.dirty && localWs.data) {
+          cloudBaselineRef.current = await initializeCloudWorkspace(
+            userUid,
+            userEmail,
+            localWs.data,
+            true,
+            localExp.data.selectedMonth
+          );
+          hasPendingLocalSyncRef.current = false;
+        } else if (!hasPendingLocalSyncRef.current && !isCloudWritingRef.current) {
+          hydrateFromCloudSnapshot(userUid, cloudWs, isInitial);
         }
-        const savedPrefs = firstEmit ? loadLocalViewPrefs() : null;
-        const incomingState: Partial<TrackerData> = {
-          version: cloudState.version,
-          workstreams: cloudState.workstreams,
-          icsEvents: cloudState.icsEvents,
-          calMeta: cloudState.calMeta,
-          icsFeeds: cloudState.icsFeeds,
-          meetingBriefs: cloudState.meetingBriefs,
-          lastAutoSync: cloudState.lastAutoSync,
-          themeCfg: cloudState.themeCfg,
-          ...(savedPrefs || {}),
-        };
-        const incomingStr = JSON.stringify(
-          extractSyncedPayload(hydrateTrackerData(incomingState))
-        );
-        if (firstEmit || incomingStr !== lastSyncedStrRef.current) {
-          applyCloudSnapshot(incomingState, firstEmit);
+
+        if (isInitial && localExp.dirty) {
+          expenseBaselineRef.current = await saveCloudExpenses(
+            userUid,
+            localExp.data,
+            null
+          );
+          expensePendingRef.current = false;
+        } else if (!expensePendingRef.current && !expenseWritingRef.current) {
+          const remoteExp = await fetchCloudExpenses(
+            userUid,
+            cloudWs.selectedExpenseMonth
+          );
+          if (!cancelled) {
+            setExpenseData(remoteExp.data);
+            expenseLatestRef.current = remoteExp.data;
+            expenseBaselineRef.current = createExpenseSyncBaseline(
+              userUid,
+              remoteExp.data
+            );
+          }
         }
-        setReady(true);
-        firstEmit = false;
-      },
-      onError: (err) => {
-        const msg =
-          err && typeof err === 'object' && 'code' in err
-            ? String((err as { code?: unknown }).code)
-            : '';
-        if (msg === 'resource-exhausted') {
-          showToast('Cloud storage daily quota exceeded — try again tomorrow', 'error');
-        } else if (msg === 'unavailable') {
-          showToast('Cloud temporarily unreachable — offline edits will sync', 'error');
-        } else {
-          showToast('Unable to sync with cloud database', 'error');
+
+        if (!cancelled) {
+          setReady(true);
         }
-      },
-    });
+      } catch {
+        if (cancelled) return;
+        if (isInitial && !localWs.data) {
+          showToast('Unable to reach Supabase — offline cache active', 'error');
+          setNeedsSetup(false);
+          setReady(true);
+        }
+      }
+    };
+
+    void loadAllFromSupabase(true);
 
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden' && hasPendingLocalSyncRef.current) {
-        void flushCloudSync();
+      if (document.visibilityState === 'hidden') {
+        if (hasPendingLocalSyncRef.current) void flushCloudSync();
+        if (expensePendingRef.current) void flushExpenseSync();
+      } else if (document.visibilityState === 'visible') {
+        if (hasPendingLocalSyncRef.current) void flushCloudSync();
+        if (expensePendingRef.current) void flushExpenseSync();
+        if (!hasPendingLocalSyncRef.current && !expensePendingRef.current) {
+          void loadAllFromSupabase(false);
+        }
       }
     };
     const onPageHide = () => {
-      if (hasPendingLocalSyncRef.current) {
-        void flushCloudSync();
-      }
+      if (hasPendingLocalSyncRef.current) void flushCloudSync();
+      if (expensePendingRef.current) void flushExpenseSync();
     };
     const onOnline = () => {
-      if (hasPendingLocalSyncRef.current) {
-        void flushCloudSync();
+      if (hasPendingLocalSyncRef.current) void flushCloudSync();
+      if (expensePendingRef.current) void flushExpenseSync();
+      if (!hasPendingLocalSyncRef.current && !expensePendingRef.current) {
+        void loadAllFromSupabase(false);
       }
     };
 
@@ -437,77 +640,33 @@ export default function App() {
     window.addEventListener('online', onOnline);
 
     return () => {
-      unsubscribe();
+      cancelled = true;
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('beforeunload', onPageHide);
       window.removeEventListener('online', onOnline);
-    };
-  }, [authReady, userUid, applyCloudSnapshot, flushCloudSync, showToast]);
-
-  const flushExpenseSync = useCallback(async () => {
-    if (!userUid || expenseWritingRef.current || !expensePendingRef.current) return;
-    if (expenseTimerRef.current !== null) {
-      window.clearTimeout(expenseTimerRef.current);
-      expenseTimerRef.current = null;
-    }
-    expensePendingRef.current = false;
-    expenseWritingRef.current = true;
-    try {
-      await saveCloudExpenses(userUid, expenseLatestRef.current, expenseDocExistsRef.current);
-      expenseDocExistsRef.current = true;
-    } catch {
-      expensePendingRef.current = true;
-      showToast('Failed to save expense changes', 'error');
-    } finally {
-      expenseWritingRef.current = false;
-    }
-  }, [userUid, showToast]);
-
-  useEffect(() => {
-    if (!authReady || !userUid) {
-      expenseDocExistsRef.current = false;
-      expensePendingRef.current = false;
-      return;
-    }
-    const unsub = subscribeCloudExpenses(userUid, {
-      onSnapshot: (exists, remote) => {
-        expenseDocExistsRef.current = exists;
-        if (!exists || !remote) return;
-        if (expenseWritingRef.current || expensePendingRef.current) return;
-        setExpenseData(remote);
-      },
-      onError: () => {
-        showToast('Expense sync temporarily unavailable', 'error');
-      },
-    });
-    const onFlush = () => {
-      if (expensePendingRef.current) void flushExpenseSync();
-    };
-    const onVis = () => {
-      if (document.visibilityState === 'hidden') onFlush();
-    };
-    document.addEventListener('visibilitychange', onVis);
-    window.addEventListener('pagehide', onFlush);
-    window.addEventListener('online', onFlush);
-    return () => {
-      unsub();
-      document.removeEventListener('visibilitychange', onVis);
-      window.removeEventListener('pagehide', onFlush);
-      window.removeEventListener('online', onFlush);
       if (expenseTimerRef.current !== null) {
         window.clearTimeout(expenseTimerRef.current);
         expenseTimerRef.current = null;
       }
     };
-  }, [authReady, userUid, flushExpenseSync, showToast]);
+  }, [
+    authReady,
+    userUid,
+    userEmail,
+    applyCloudSnapshot,
+    hydrateFromCloudSnapshot,
+    flushCloudSync,
+    flushExpenseSync,
+    showToast,
+  ]);
 
   const handleUpdateExpenses = useCallback(
     (updater: (prev: ExpenseData) => ExpenseData) => {
       setExpenseData((prev) => {
         const next = updater(prev);
         expenseLatestRef.current = next;
-        saveLocalExpenseCache(next);
+        saveLocalExpenseCache(next, userUid ?? undefined, Boolean(userUid));
         if (userUid) {
           expensePendingRef.current = true;
           if (expenseTimerRef.current !== null) {
@@ -575,7 +734,7 @@ export default function App() {
       setAssistantBusy(true);
 
       try {
-        const idToken = await user.getIdToken();
+        const accessToken = await getSupabaseAccessToken();
         const context = buildAssistantSnapshot(
           latestDataRef.current,
           expenseLatestRef.current
@@ -588,7 +747,7 @@ export default function App() {
         const endpoint = resolveAssistantEndpoint();
         const resp = await fetch(endpoint.url, {
           method: 'POST',
-          headers: buildAssistantHeaders(idToken, endpoint.mode),
+          headers: buildAssistantHeaders(accessToken, endpoint.mode),
           body: JSON.stringify({
             message: text,
             history: priorHistory,
@@ -705,31 +864,31 @@ export default function App() {
     }
   }, [userUid]);
 
-  const handleGoogleSignIn = async () => {
+  const handleSendMagicLink = async (email: string) => {
     setAuthLoading(true);
     setAuthError(null);
     try {
-      await signInWithGoogle();
+      await sendEmailMagicLink(email);
     } catch (err) {
-      const code =
-        err && typeof err === 'object' && 'code' in err
-          ? String((err as { code?: unknown }).code || '')
-          : '';
-      const msg =
-        err instanceof Error ? err.message : 'Unable to sign in with Google.';
-      if (code === 'auth/unauthorized-domain' || msg.includes('auth/unauthorized-domain')) {
-        const host =
-          typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-        setAuthError(
-          `Sign-in blocked because "${host}" is not in Firebase Authorized domains. Add it in Firebase Console → Authentication → Settings → Authorized domains, then refresh and try again.`
-        );
-      } else {
-        setAuthError(
-          code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')
-            ? null
-            : msg
-        );
-      }
+      setAuthError(
+        err instanceof Error ? err.message : 'Unable to send sign-in link.'
+      );
+      throw err;
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (email: string, code: string) => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await verifyEmailOtpCode(email, code);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Invalid or expired verification code.'
+      );
+      throw err;
     } finally {
       setAuthLoading(false);
     }
@@ -740,9 +899,47 @@ export default function App() {
       if (hasPendingLocalSyncRef.current) {
         await flushCloudSync();
       }
-      await signOutUser();
+      if (expensePendingRef.current) {
+        await flushExpenseSync();
+      }
+      await signOutSupabase();
     } catch {
       showToast('Failed to sign out', 'error');
+    }
+  };
+
+  const handleRetryClaim = async () => {
+    if (!user) return;
+    setSetupBusy(true);
+    setSetupError(null);
+    try {
+      const claimRes = await claimLegacyWorkspaceIfNeeded();
+      if (!claimRes.claimed) {
+        setSetupError(
+          'No exported workspace matching your email was found yet. Double-check that owner_email is set in Supabase SQL Editor and try again.'
+        );
+        return;
+      }
+      const [cloudWs, remoteExp] = await Promise.all([
+        fetchCloudWorkspace(user.id),
+        fetchCloudExpenses(user.id),
+      ]);
+      if (!cloudWs.metaExists) {
+        setSetupError('Workspace migration completed, but workspace settings were not found.');
+        return;
+      }
+      hydrateFromCloudSnapshot(user.id, cloudWs, true);
+      setExpenseData(remoteExp.data);
+      expenseLatestRef.current = remoteExp.data;
+      expenseBaselineRef.current = createExpenseSyncBaseline(user.id, remoteExp.data);
+      setNeedsSetup(false);
+      showToast('Exported Supabase data migrated to your account');
+    } catch (err) {
+      setSetupError(
+        err instanceof Error ? err.message : 'Failed to check exported data.'
+      );
+    } finally {
+      setSetupBusy(false);
     }
   };
 
@@ -753,15 +950,21 @@ export default function App() {
     isCloudWritingRef.current = true;
     try {
       const seedData = await loadExistingSeedOrLocalData();
-      const baseline = await initializeCloudWorkspace(user.uid, seedData, false);
+      const baseline = await initializeCloudWorkspace(
+        user.id,
+        user.email,
+        seedData,
+        false,
+        expenseLatestRef.current.selectedMonth
+      );
       cloudBaselineRef.current = baseline;
       hasPendingLocalSyncRef.current = false;
-      applyCloudSnapshot(seedData, true);
+      applyCloudSnapshot(seedData, true, user.id);
       setNeedsSetup(false);
-      showToast('Workspace migrated to cloud');
+      showToast('Workspace saved to Supabase');
     } catch (err) {
       setSetupError(
-        err instanceof Error ? err.message : 'Failed to initialize cloud workspace.'
+        err instanceof Error ? err.message : 'Failed to initialize Supabase workspace.'
       );
     } finally {
       isCloudWritingRef.current = false;
@@ -779,15 +982,21 @@ export default function App() {
         ...EMPTY_TRACKER_DATA,
         themeCfg: data.themeCfg,
       });
-      const baseline = await initializeCloudWorkspace(user.uid, empty, false);
+      const baseline = await initializeCloudWorkspace(
+        user.id,
+        user.email,
+        empty,
+        false,
+        expenseLatestRef.current.selectedMonth
+      );
       cloudBaselineRef.current = baseline;
       hasPendingLocalSyncRef.current = false;
-      applyCloudSnapshot(empty, true);
+      applyCloudSnapshot(empty, true, user.id);
       setNeedsSetup(false);
-      showToast('Cloud workspace ready');
+      showToast('Supabase workspace ready');
     } catch (err) {
       setSetupError(
-        err instanceof Error ? err.message : 'Failed to create cloud workspace.'
+        err instanceof Error ? err.message : 'Failed to create Supabase workspace.'
       );
     } finally {
       isCloudWritingRef.current = false;
@@ -907,10 +1116,12 @@ export default function App() {
 
     if (syncedPayloadStr === lastSyncedStrRef.current) {
       hasPendingLocalSyncRef.current = false;
+      saveLocalWorkspaceCache(userUid, currentSnapshot, false);
       return;
     }
 
     hasPendingLocalSyncRef.current = true;
+    saveLocalWorkspaceCache(userUid, currentSnapshot, true);
 
     if (syncTimerRef.current) {
       window.clearTimeout(syncTimerRef.current);
@@ -2290,77 +2501,6 @@ export default function App() {
     showToast('Backup exported successfully (including expenses)');
   };
 
-  const handleExportToSupabase = async () => {
-    if (exportingSupabase) return;
-    const endpoint = resolveExportDataEndpoint();
-    if (!endpoint) {
-      showToast(
-        'Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your build settings to export to Supabase.',
-        'error'
-      );
-      return;
-    }
-    const currentUser = auth.currentUser;
-    if (!currentUser) {
-      showToast('Please sign in first before exporting to Supabase.', 'error');
-      return;
-    }
-    setExportingSupabase(true);
-    try {
-      const idToken = await currentUser.getIdToken();
-      const cur = latestDataRef.current;
-      const payload = {
-        version: cur.version || 'wt_v14',
-        exportedAt: new Date().toISOString(),
-        workstreams: cur.workstreams,
-        icsEvents: cur.icsEvents,
-        calMeta: cur.calMeta,
-        icsFeeds: cur.icsFeeds,
-        meetingBriefs: cur.meetingBriefs,
-        themeCfg: cur.themeCfg,
-        wsIdx: cur.wsIdx,
-        taskIdx: cur.taskIdx,
-        expenses: expenseLatestRef.current,
-      };
-      const resp = await fetch(endpoint.url, {
-        method: 'POST',
-        headers: buildAssistantHeaders(idToken, endpoint.mode),
-        body: JSON.stringify(payload),
-      });
-      const text = await resp.text();
-      let parsed: {
-        error?: string;
-        counts?: {
-          workstreams?: number;
-          tasks?: number;
-          steps?: number;
-          calendarEvents?: number;
-          meetingBriefs?: number;
-          expenseEntries?: number;
-        };
-      } = {};
-      try {
-        parsed = text ? (JSON.parse(text) as typeof parsed) : {};
-      } catch {
-        parsed = { error: text };
-      }
-      if (!resp.ok) {
-        throw new Error(formatExportErrorMessage(resp.status, parsed.error || ''));
-      }
-      const c = parsed.counts || {};
-      showToast(
-        `Exported to Supabase: ${c.workstreams ?? 0} workstreams, ${c.tasks ?? 0} tasks, ${c.calendarEvents ?? 0} events, ${c.expenseEntries ?? 0} expenses`
-      );
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Failed to export data to Supabase.',
-        'error'
-      );
-    } finally {
-      setExportingSupabase(false);
-    }
-  };
-
   const handleImportJsonFile = async (file?: File) => {
     if (!file) return;
     try {
@@ -2436,10 +2576,16 @@ export default function App() {
         isCloudWritingRef.current = true;
         try {
           const seeded = await fetchBundledSeedData();
-          const baseline = await initializeCloudWorkspace(user.uid, seeded, true);
+          const baseline = await initializeCloudWorkspace(
+            user.id,
+            user.email,
+            seeded,
+            true,
+            expenseLatestRef.current.selectedMonth
+          );
           cloudBaselineRef.current = baseline;
           hasPendingLocalSyncRef.current = false;
-          applyCloudSnapshot(seeded, false);
+          applyCloudSnapshot(seeded, false, user.id);
           setActivePrepEvent(null);
           showToast('Restored initial saved workspace');
         } catch {
@@ -2697,9 +2843,12 @@ export default function App() {
   if (!user) {
     return (
       <SignInScreen
-        onSignIn={() => void handleGoogleSignIn()}
+        configured={isSupabaseConfigured}
+        onSendMagicLink={handleSendMagicLink}
+        onVerifyCode={handleVerifyOtp}
         loading={authLoading}
         error={authError}
+        onClearError={() => setAuthError(null)}
       />
     );
   }
@@ -2707,7 +2856,7 @@ export default function App() {
   if (!ready) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] text-[var(--muted)] text-sm">
-        Syncing your cloud workspace…
+        Syncing your Supabase workspace…
       </div>
     );
   }
@@ -2715,9 +2864,10 @@ export default function App() {
   if (needsSetup) {
     return (
       <WorkspaceSetupScreen
-        userEmail={user.email}
+        userEmail={user.email ?? null}
         busy={setupBusy}
         error={setupError}
+        onRetryClaim={() => void handleRetryClaim()}
         onImportExisting={() => void handleSetupImportExisting()}
         onStartEmpty={() => void handleSetupStartEmpty()}
         onSignOut={() => void handleSignOut()}
@@ -2751,12 +2901,10 @@ export default function App() {
         onChangeDarkPreset={handleChangeDarkPreset}
         onChangeAccent={handleChangeAccent}
         onExportJson={handleExportJson}
-        onExportSupabase={() => void handleExportToSupabase()}
-        exportingSupabase={exportingSupabase}
         onImportJson={() => jsonImportRef.current?.click()}
         onResetDefaultData={handleResetDefaultData}
         searchInputRef={searchInputRef}
-        userEmail={user.email}
+        userEmail={user.email ?? null}
         onSignOut={() => void handleSignOut()}
       />
 
@@ -2771,7 +2919,7 @@ export default function App() {
         {/* Center Main Area */}
         <main
           className={`flex-1 min-w-0 min-h-0 lg:overflow-y-auto lg:pb-10 ${
-            isFiltering ? 'overflow-y-auto pb-6' : 'overflow-hidden'
+            isFiltering ? 'overflow-y-auto pb-6' : 'overflow-hidden flex flex-col lg:block'
           }`}
           onTouchStart={handleMainTouchStart}
           onTouchMove={handleMainTouchMove}
@@ -2856,10 +3004,10 @@ export default function App() {
               />
             </div>
           ) : (
-            <div className="lg:hidden relative h-full w-full overflow-x-clip overflow-y-hidden touch-pan-y">
+            <div className="lg:hidden relative flex-1 min-h-0 w-full overflow-x-clip overflow-y-hidden touch-pan-y">
               <div
                 ref={mobilePagerTrackRef}
-                className="mobile-pager-track flex w-[400%] h-full will-change-transform"
+                className="mobile-pager-track absolute top-0 bottom-0 left-0 flex w-[400%] will-change-transform"
                 onTransitionEnd={(e) => {
                   if (e.target === e.currentTarget && e.propertyName === 'transform') {
                     flushPendingPanelResets(activeMobileIdx);

@@ -2,10 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Calendar as CalendarIcon,
   Cloud,
-  CloudUpload,
   Download,
   ListChecks,
-  Loader2,
   LogOut,
   MoreVertical,
   Palette,
@@ -43,8 +41,6 @@ interface TopHeaderProps {
   onChangeDarkPreset: (preset: DarkPreset) => void;
   onChangeAccent: (accent: AccentKey) => void;
   onExportJson: () => void;
-  onExportSupabase?: () => void;
-  exportingSupabase?: boolean;
   onImportJson: () => void;
   onResetDefaultData: () => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
@@ -66,8 +62,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onChangeDarkPreset,
   onChangeAccent,
   onExportJson,
-  onExportSupabase,
-  exportingSupabase = false,
   onImportJson,
   onResetDefaultData,
   searchInputRef,
@@ -318,24 +312,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 <Download className="w-3.5 h-3.5 text-[var(--muted)]" />
                 Export JSON Backup
               </button>
-              {onExportSupabase && (
-                <button
-                  type="button"
-                  disabled={exportingSupabase}
-                  onClick={() => {
-                    setDataMenuOpen(false);
-                    onExportSupabase();
-                  }}
-                  className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[var(--text)] hover:bg-[var(--s2)] flex items-center gap-2.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
-                >
-                  {exportingSupabase ? (
-                    <Loader2 className="w-3.5 h-3.5 text-[var(--accent)] animate-spin" />
-                  ) : (
-                    <CloudUpload className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  )}
-                  {exportingSupabase ? 'Exporting to Supabase…' : 'Export to Supabase'}
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => {

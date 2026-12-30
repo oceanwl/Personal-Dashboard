@@ -6,9 +6,6 @@ const ALLOWED_MODELS = new Set([
   'gemini-helium',
   'gemini-4-hydrogen',
 ]);
-const JWKS_URL =
-  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
-const DEFAULT_FIREBASE_PROJECT_ID = 'sunlit-kaleidoscope-lk4jk';
 
 const RESPONSE_SCHEMA = {
   type: 'object',
@@ -112,16 +109,6 @@ const RESPONSE_SCHEMA = {
   required: ['reply', 'actions'],
 };
 
-interface JwkEntry {
-  kid?: string;
-  kty?: string;
-  n?: string;
-  e?: string;
-}
-
-let cachedKeys = new Map<string, CryptoKey>();
-let cachedKeysExpiresAt = 0;
-
 function parseAllowedOrigins(): Set<string> {
   const raw = Deno.env.get('ALLOWED_ORIGINS') || '';
   return new Set(
@@ -162,105 +149,48 @@ function jsonResponse(
   });
 }
 
-function base64UrlToUint8Array(segment: string): Uint8Array {
-  const padded = segment.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(segment.length / 4) * 4, '=');
-  const bin = atob(padded);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function decodeJwtPart<T>(segment: string): T {
-  const text = new TextDecoder().decode(base64UrlToUint8Array(segment));
-  return JSON.parse(text) as T;
-}
-
-async function getFirebaseKeys(force = false): Promise<Map<string, CryptoKey>> {
-  const now = Date.now();
-  if (!force && cachedKeys.size > 0 && now < cachedKeysExpiresAt) {
-    return cachedKeys;
-  }
-  const resp = await fetch(JWKS_URL);
-  if (!resp.ok) {
-    throw new Error(`Unable to fetch Firebase signing keys (HTTP ${resp.status}).`);
-  }
-  const cc = resp.headers.get('cache-control') || '';
-  const match = cc.match(/max-age=(\d+)/i);
-  const ttlSec = match ? Math.min(3600, Math.max(60, Number(match[1]))) : 300;
-  const data = (await resp.json()) as { keys?: JwkEntry[] };
-  const next = new Map<string, CryptoKey>();
-  for (const jwk of data.keys || []) {
-    if (!jwk.kid || jwk.kty !== 'RSA' || !jwk.n || !jwk.e) continue;
-    const key = await crypto.subtle.importKey(
-      'jwk',
-      { kty: 'RSA', n: jwk.n, e: jwk.e, alg: 'RS256', ext: true },
-      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-      false,
-      ['verify']
-    );
-    next.set(jwk.kid, key);
-  }
-  if (next.size === 0) throw new Error('No Firebase public keys returned.');
-  cachedKeys = next;
-  cachedKeysExpiresAt = now + ttlSec * 1000;
-  return next;
-}
-
-async function verifyFirebaseIdToken(authHeader: string | null): Promise<{ uid: string }> {
+async function verifySupabaseSession(
+  authHeader: string | null,
+  requestApiKey: string | null
+): Promise<{ uid: string }> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     throw new Error('Missing or invalid Authorization header.');
   }
   const token = authHeader.slice(7).trim();
-  const parts = token.split('.');
-  if (parts.length !== 3) throw new Error('Malformed Firebase ID token.');
-
-  const [headerSeg, payloadSeg, sigSeg] = parts;
-  const header = decodeJwtPart<{ alg?: string; kid?: string }>(headerSeg);
-  if (header.alg !== 'RS256' || !header.kid) {
-    throw new Error('Unsupported token signing algorithm.');
+  if (!token) {
+    throw new Error('Missing access token.');
   }
 
-  let keys = await getFirebaseKeys(false);
-  let key = keys.get(header.kid);
-  if (!key) {
-    keys = await getFirebaseKeys(true);
-    key = keys.get(header.kid);
-  }
-  if (!key) throw new Error('Token signing key not recognized.');
+  const supabaseUrl = (Deno.env.get('SUPABASE_URL') || '').trim().replace(/\/+$/, '');
+  const apiKey = (
+    Deno.env.get('SUPABASE_ANON_KEY') ||
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ||
+    requestApiKey ||
+    ''
+  ).trim();
 
-  const dataBytes = new TextEncoder().encode(`${headerSeg}.${payloadSeg}`);
-  const sigBytes = base64UrlToUint8Array(sigSeg);
-  const valid = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, sigBytes, dataBytes);
-  if (!valid) throw new Error('Invalid token signature.');
+  if (!supabaseUrl || !apiKey) {
+    throw new Error('SUPABASE_URL or SUPABASE_ANON_KEY is not configured.');
+  }
 
-  const payload = decodeJwtPart<{
-    iss?: string;
-    aud?: string;
-    exp?: number;
-    iat?: number;
-    sub?: string;
-  }>(payloadSeg);
-  const projectId = (Deno.env.get('FIREBASE_PROJECT_ID') || DEFAULT_FIREBASE_PROJECT_ID).trim();
-  const nowSec = Math.floor(Date.now() / 1000);
+  const resp = await fetch(`${supabaseUrl}/auth/v1/user`, {
+    method: 'GET',
+    headers: {
+      apikey: apiKey,
+      Authorization: `Bearer ${token}`,
+    },
+    signal: AbortSignal.timeout(10000),
+  });
 
-  if (payload.iss !== `https://securetoken.google.com/${projectId}`) {
-    throw new Error('Token issuer mismatch.');
+  if (!resp.ok) {
+    throw new Error('Invalid or expired Supabase session.');
   }
-  if (payload.aud !== projectId) {
-    throw new Error('Token audience mismatch.');
+
+  const user = (await resp.json()) as { id?: string };
+  if (typeof user?.id !== 'string' || !user.id.trim()) {
+    throw new Error('Unable to verify authenticated user.');
   }
-  if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 30) {
-    throw new Error('Token has expired.');
-  }
-  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) {
-    throw new Error('Token issued-at time is invalid.');
-  }
-  if (typeof payload.sub !== 'string' || !payload.sub.trim() || payload.sub.length > 128) {
-    throw new Error('Token subject is invalid.');
-  }
-  return { uid: payload.sub.trim() };
+  return { uid: user.id.trim() };
 }
 
 function buildSystemInstruction(todayIso: string, timeZone?: string): string {
@@ -295,7 +225,10 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    await verifyFirebaseIdToken(req.headers.get('authorization'));
+    await verifySupabaseSession(
+      req.headers.get('authorization'),
+      req.headers.get('apikey')
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unauthorized';
     return jsonResponse({ error: msg }, 401, corsHeaders);

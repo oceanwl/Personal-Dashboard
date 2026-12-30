@@ -1,19 +1,3 @@
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-  type Unsubscribe,
-} from 'firebase/firestore';
 import type {
   AccentKey,
   CalMetaEntry,
@@ -22,30 +6,28 @@ import type {
   IcsFeed,
   MeetingBrief,
   PriorityLevel,
+  Step,
+  StepColor,
+  Task,
+  TaskStatus,
   ThemeConfig,
   ThemeMode,
   TrackerData,
   Workstream,
 } from '../types/tracker';
 import { pickCalMetaDefaults, TRACKER_CAL_KEY } from '../utils/colors';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { requireSupabase } from './supabase';
 import {
   DEFAULT_THEME,
   EMPTY_TRACKER_DATA,
   fetchBundledSeedData,
-  fetchServerSyncState,
   hydrateTrackerData,
+  saveLocalCache,
 } from './storage';
 
-const WORKSPACE_DOC_ID = 'main';
-const MAX_CHUNK_BYTES = 220_000;
-const MAX_CHUNK_EVENTS = 300;
-const MAX_CHUNKS = 100;
-const MAX_WORKSTREAMS = 200;
-const MAX_TASKS_PER_WS = 200;
-const MAX_FEEDS = 50;
-const MAX_CAL_META_KEYS = 60;
-const MAX_BRIEFS = 500;
+const CHUNK_SIZE = 200;
+const WORKSPACE_CACHE_PREFIX = 'wt_supa_workspace_v1_';
+const WORKSPACE_DIRTY_PREFIX = 'wt_supa_workspace_dirty_v1_';
 
 const VALID_MODES = new Set<ThemeMode>(['light', 'dark', 'system']);
 const VALID_PRESETS = new Set<DarkPreset>(['midnight', 'obsidian', 'nordic', 'espresso']);
@@ -58,9 +40,20 @@ const VALID_ACCENTS = new Set<AccentKey>([
   'amber',
 ]);
 const VALID_PRIORITIES = new Set<PriorityLevel>(['critical', 'high', 'medium', 'low']);
+const VALID_STATUSES = new Set<TaskStatus>(['not-started', 'in-progress', 'done']);
+const VALID_STEP_COLORS = new Set<Exclude<StepColor, null>>([
+  'red',
+  'orange',
+  'amber',
+  'lime',
+  'green',
+  'teal',
+  'blue',
+  'violet',
+  'pink',
+]);
 
 export interface CloudWorkspaceSnapshot {
-  metaLoaded: boolean;
   metaExists: boolean;
   version: string;
   calMeta: Record<string, CalMetaEntry>;
@@ -70,13 +63,23 @@ export interface CloudWorkspaceSnapshot {
   workstreams: Workstream[];
   meetingBriefs: Record<string, MeetingBrief>;
   icsEvents: IcsEvent[];
+  selectedExpenseMonth: string | null;
 }
 
 export interface CloudSyncBaseline {
   metaStr: string;
   workstreams: Map<string, string>;
+  tasks: Map<string, string>;
+  taskSteps: Map<string, string>;
+  calendarEvents: Map<string, string>;
   briefs: Map<string, string>;
-  icsChunks: Map<string, string>;
+}
+
+export interface LegacyClaimResult {
+  claimed: boolean;
+  reason?: string;
+  workstreams?: number;
+  expenses?: number;
 }
 
 function clampStr(val: unknown, maxLen: number, fallback = ''): string {
@@ -84,41 +87,8 @@ function clampStr(val: unknown, maxLen: number, fallback = ''): string {
   return s.length > maxLen ? s.slice(0, maxLen) : s;
 }
 
-function stripUndefined<T>(val: T): T {
-  if (Array.isArray(val)) {
-    return val.map((item) => stripUndefined(item)) as unknown as T;
-  }
-  if (val && typeof val === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-      if (v !== undefined) {
-        out[k] = stripUndefined(v);
-      }
-    }
-    return out as T;
-  }
-  return val;
-}
-
-function fnv1aHex(input: string, seed: number): string {
-  let hash = seed >>> 0;
-  for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, '0');
-}
-
-export function toBriefDocId(prepKey: string): string {
-  const h1 = fnv1aHex(prepKey, 0x811c9dc5);
-  const h2 = fnv1aHex(`b2:${prepKey}`, 0x9e3779b9);
-  const h3 = fnv1aHex(`b3:${prepKey}`, 0x85ebca6b);
-  return `brief_${h1}_${h2}_${h3}`;
-}
-
-function sanitizeId(raw: string): string {
-  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
-  return cleaned || `id_${Date.now().toString(36)}`;
+function asNullableInt(val: unknown): number | null {
+  return typeof val === 'number' && Number.isFinite(val) ? Math.round(val) : null;
 }
 
 function normalizeThemeCfg(cfg: Partial<ThemeConfig> | undefined): ThemeConfig {
@@ -132,54 +102,15 @@ function normalizeThemeCfg(cfg: Partial<ThemeConfig> | undefined): ThemeConfig {
   return { mode, darkPreset, accent };
 }
 
-const CLOUD_TRACKER_CAL_KEY = 'tracker_builtin';
-const RESERVED_FIELD_RE = /^__.*__$/;
-const RESERVED_KEY_PREFIX = 'esc_reserved_';
-
-function encodeCalMetaForCloud(
-  raw: Record<string, CalMetaEntry>
-): Record<string, CalMetaEntry> {
-  const out: Record<string, CalMetaEntry> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (!k) continue;
-    let cloudKey = k;
-    if (k === TRACKER_CAL_KEY) {
-      cloudKey = CLOUD_TRACKER_CAL_KEY;
-    } else if (RESERVED_FIELD_RE.test(k)) {
-      cloudKey = `${RESERVED_KEY_PREFIX}${k}`;
-    }
-    out[cloudKey] = v;
-  }
-  return out;
-}
-
-function decodeCalMetaFromCloud(
+function decodeCalMeta(
   raw: Record<string, CalMetaEntry> | undefined,
   accent: AccentKey
 ): Record<string, CalMetaEntry> {
-  const decoded: Record<string, CalMetaEntry> = {};
+  const out: Record<string, CalMetaEntry> = {};
   for (const [k, v] of Object.entries(raw || {})) {
     if (!k) continue;
-    let appKey = k;
-    if (k === CLOUD_TRACKER_CAL_KEY || k === TRACKER_CAL_KEY) {
-      appKey = TRACKER_CAL_KEY;
-    } else if (k.startsWith(RESERVED_KEY_PREFIX)) {
-      appKey = k.slice(RESERVED_KEY_PREFIX.length);
-    }
-    decoded[appKey] = v;
-  }
-  return normalizeCalMeta(decoded, accent);
-}
-
-function normalizeCalMeta(
-  raw: Record<string, CalMetaEntry> | undefined,
-  accent: AccentKey
-): Record<string, CalMetaEntry> {
-  const entries = Object.entries(raw || {}).slice(0, MAX_CAL_META_KEYS);
-  const out: Record<string, CalMetaEntry> = {};
-  for (const [k, v] of entries) {
-    if (!k) continue;
-    out[clampStr(k, 120)] = {
+    const key = k === 'tracker_builtin' ? TRACKER_CAL_KEY : clampStr(k, 120);
+    out[key] = {
       colorKey: clampStr(v?.colorKey, 32, 'coral'),
       enabled: v?.enabled !== false,
     };
@@ -191,189 +122,429 @@ function normalizeCalMeta(
 }
 
 function normalizeIcsFeeds(raw: IcsFeed[] | undefined): IcsFeed[] {
-  const list = Array.isArray(raw) ? raw.slice(0, MAX_FEEDS) : [];
+  const list = Array.isArray(raw) ? raw.slice(0, 100) : [];
   if (!list.length) {
     return [{ id: 'default-row', name: '', url: '', enabled: true }];
   }
-  return list.map((f, idx) =>
-    stripUndefined({
-      id: sanitizeId(f.id || `feed_${idx}`),
-      name: clampStr(f.name, 120),
-      customName: f.customName !== undefined ? clampStr(f.customName, 120) : undefined,
-      url: clampStr(f.url, 2048),
-      syncedSource: f.syncedSource !== undefined ? clampStr(f.syncedSource, 120) : undefined,
-      enabled: f.enabled !== false,
-    })
-  );
+  return list.map((f, idx) => ({
+    id: clampStr(f?.id, 128) || `feed_${idx}`,
+    name: clampStr(f?.name, 120),
+    ...(f?.customName !== undefined ? { customName: clampStr(f.customName, 120) } : {}),
+    url: clampStr(f?.url, 2048),
+    ...(f?.syncedSource !== undefined ? { syncedSource: clampStr(f.syncedSource, 120) } : {}),
+    enabled: f?.enabled !== false,
+  }));
 }
 
 function buildMetaPayload(data: TrackerData) {
   const themeCfg = normalizeThemeCfg(data.themeCfg);
-  const calMeta = encodeCalMetaForCloud(normalizeCalMeta(data.calMeta, themeCfg.accent));
+  const calMeta = decodeCalMeta(data.calMeta, themeCfg.accent);
   const icsFeeds = normalizeIcsFeeds(data.icsFeeds);
   const version = clampStr(data.version, 32, 'wt_v14') || 'wt_v14';
-  const lastAutoSync =
-    typeof data.lastAutoSync === 'number' && Number.isFinite(data.lastAutoSync)
-      ? data.lastAutoSync
-      : null;
-  return { version, calMeta, icsFeeds, themeCfg, lastAutoSync };
-}
-
-function buildWorkstreamPayload(ws: Workstream, order: number) {
-  const safeId = sanitizeId(ws.id);
-  const priority: PriorityLevel = VALID_PRIORITIES.has(ws.priority) ? ws.priority : 'medium';
-  const progOverride =
-    typeof ws.progOverride === 'number' && Number.isFinite(ws.progOverride)
-      ? Math.min(100, Math.max(0, ws.progOverride))
-      : null;
-  const tasks = stripUndefined((ws.tasks || []).slice(0, MAX_TASKS_PER_WS));
+  const lastAutoSync = asNullableInt(data.lastAutoSync);
   return {
-    id: safeId,
-    name: clampStr(ws.name, 200, 'Untitled Workstream') || 'Untitled Workstream',
-    deadline: clampStr(ws.deadline, 32),
-    priority,
-    progOverride,
-    remarks: clampStr(ws.remarks, 10000),
-    archived: !!ws.archived,
-    order: Math.min(10000, Math.max(0, order)),
-    tasks,
-    clientCreatedAt:
-      typeof ws.createdAt === 'number' && Number.isFinite(ws.createdAt) ? ws.createdAt : null,
-    clientUpdatedAt:
-      typeof ws.updatedAt === 'number' && Number.isFinite(ws.updatedAt) ? ws.updatedAt : null,
+    version,
+    wsIdx: Math.max(0, Math.round(data.wsIdx || 0)),
+    taskIdx: Math.max(0, Math.round(data.taskIdx || 0)),
+    calMeta,
+    icsFeeds,
+    themeCfg,
+    lastAutoSync,
   };
 }
 
-function buildBriefPayload(prepKey: string, brief: MeetingBrief) {
-  return {
-    prepKey: clampStr(prepKey, 512),
-    title: clampStr(brief.title, 300),
-    dateStr: clampStr(brief.dateStr, 32),
-    timeStr: clampStr(brief.timeStr, 120),
-    calLabel: clampStr(brief.calLabel, 120),
-    text: clampStr(brief.text, 50000),
-    clientUpdatedAt:
-      typeof brief.updatedAt === 'number' && Number.isFinite(brief.updatedAt)
-        ? brief.updatedAt
-        : Date.now(),
-  };
+interface FlattenedWorkspaceRows {
+  workstreams: Map<string, Record<string, unknown>>;
+  tasks: Map<string, Record<string, unknown>>;
+  taskSteps: Map<string, Record<string, unknown>>;
+  calendarEvents: Map<string, Record<string, unknown>>;
+  briefs: Map<string, Record<string, unknown>>;
 }
 
-export interface IcsChunkData {
-  id: string;
-  chunkIndex: number;
-  source: string;
-  events: IcsEvent[];
-}
+function buildFlattenedRows(
+  userId: string,
+  data: TrackerData,
+  updatedIso: string
+): FlattenedWorkspaceRows {
+  const workstreams = new Map<string, Record<string, unknown>>();
+  const tasks = new Map<string, Record<string, unknown>>();
+  const taskSteps = new Map<string, Record<string, unknown>>();
+  const calendarEvents = new Map<string, Record<string, unknown>>();
+  const briefs = new Map<string, Record<string, unknown>>();
 
-export function chunkIcsEvents(events: IcsEvent[]): IcsChunkData[] {
-  const bySource = new Map<string, IcsEvent[]>();
-  for (const ev of events || []) {
-    const src = clampStr(ev?.source || 'Imported Calendar', 200);
-    const list = bySource.get(src);
-    if (list) list.push(ev);
-    else bySource.set(src, [ev]);
-  }
-
-  const chunks: IcsChunkData[] = [];
-  const sortedSources = Array.from(bySource.keys()).sort();
-
-  for (const src of sortedSources) {
-    const list = bySource.get(src) || [];
-    let current: IcsEvent[] = [];
-    let currentBytes = 0;
-
-    for (const ev of list) {
-      if (chunks.length >= MAX_CHUNKS) break;
-      const sanitized = stripUndefined({
-        ...ev,
-        source: src,
-      });
-      const evBytes = JSON.stringify(sanitized).length;
-      if (
-        current.length > 0 &&
-        (current.length >= MAX_CHUNK_EVENTS || currentBytes + evBytes > MAX_CHUNK_BYTES)
-      ) {
-        const idx = chunks.length;
-        chunks.push({
-          id: `chunk_${idx}`,
-          chunkIndex: idx,
-          source: src,
-          events: current,
-        });
-        current = [];
-        currentBytes = 0;
-      }
-      if (chunks.length >= MAX_CHUNKS) break;
-      current.push(sanitized);
-      currentBytes += evBytes;
-    }
-
-    if (current.length > 0 && chunks.length < MAX_CHUNKS) {
-      const idx = chunks.length;
-      chunks.push({
-        id: `chunk_${idx}`,
-        chunkIndex: idx,
-        source: src,
-        events: current,
-      });
-    }
-  }
-
-  return chunks;
-}
-
-export function createSyncBaseline(data: TrackerData): CloudSyncBaseline {
-  const metaStr = JSON.stringify(buildMetaPayload(data));
-  const workstreams = new Map<string, string>();
-  (data.workstreams || []).slice(0, MAX_WORKSTREAMS).forEach((ws, idx) => {
-    const p = buildWorkstreamPayload(ws, idx);
-    workstreams.set(p.id, JSON.stringify(p));
-  });
-  const briefs = new Map<string, string>();
-  Object.entries(data.meetingBriefs || {})
-    .slice(0, MAX_BRIEFS)
-    .forEach(([prepKey, brief]) => {
-      if (!prepKey) return;
-      const docId = toBriefDocId(prepKey);
-      briefs.set(docId, JSON.stringify(buildBriefPayload(prepKey, brief)));
+  (data.workstreams || []).slice(0, 500).forEach((ws, wsOrder) => {
+    const wsId = clampStr(ws.id, 128).trim();
+    if (!wsId || workstreams.has(wsId)) return;
+    const priority: PriorityLevel = VALID_PRIORITIES.has(ws.priority) ? ws.priority : 'medium';
+    workstreams.set(wsId, {
+      user_id: userId,
+      id: wsId,
+      name: clampStr(ws.name, 200, 'Untitled Workstream') || 'Untitled Workstream',
+      deadline: ws.deadline ? clampStr(ws.deadline, 32) : null,
+      priority,
+      prog_override:
+        typeof ws.progOverride === 'number' && Number.isFinite(ws.progOverride)
+          ? Math.min(100, Math.max(0, Math.round(ws.progOverride)))
+          : null,
+      remarks: clampStr(ws.remarks, 10000),
+      archived: !!ws.archived,
+      sort_order: wsOrder,
+      created_at: asNullableInt(ws.createdAt),
+      updated_at: asNullableInt(ws.updatedAt),
     });
-  const icsChunks = new Map<string, string>();
-  for (const chunk of chunkIcsEvents(data.icsEvents || [])) {
-    icsChunks.set(
-      chunk.id,
-      JSON.stringify({
-        chunkIndex: chunk.chunkIndex,
-        source: chunk.source,
-        events: chunk.events,
-      })
-    );
-  }
-  return { metaStr, workstreams, briefs, icsChunks };
+
+    (ws.tasks || []).slice(0, 2000).forEach((task, taskOrder) => {
+      const taskId = clampStr(task.id, 128).trim();
+      if (!taskId || tasks.has(taskId)) return;
+      const status: TaskStatus = VALID_STATUSES.has(task.status) ? task.status : 'not-started';
+      tasks.set(taskId, {
+        user_id: userId,
+        id: taskId,
+        workstream_id: wsId,
+        title: clampStr(task.title, 300, 'Untitled Task') || 'Untitled Task',
+        due: task.due ? clampStr(task.due, 32) : null,
+        status,
+        notes: clampStr(task.notes, 20000),
+        completed_open: !!task.completedOpen,
+        sort_order: taskOrder,
+        created_at: asNullableInt(task.createdAt),
+        updated_at: asNullableInt(task.updatedAt),
+      });
+
+      (task.steps || []).slice(0, 2000).forEach((step, stepOrder) => {
+        const stepId = clampStr(step.id, 128).trim();
+        if (!stepId || taskSteps.has(stepId)) return;
+        const color: StepColor =
+          step.color && VALID_STEP_COLORS.has(step.color) ? step.color : null;
+        taskSteps.set(stepId, {
+          user_id: userId,
+          id: stepId,
+          task_id: taskId,
+          workstream_id: wsId,
+          title: clampStr(step.title, 300, 'Untitled Step') || 'Untitled Step',
+          notes: clampStr(step.notes, 20000),
+          color,
+          done: !!step.done,
+          current_step: !!step.current,
+          reminder: !!step.reminder,
+          reminder_date: step.reminderDate ? clampStr(step.reminderDate, 32) : null,
+          sort_order: stepOrder,
+          created_at: asNullableInt(step.createdAt),
+          updated_at: asNullableInt(step.updatedAt),
+        });
+      });
+    });
+  });
+
+  (data.icsEvents || []).slice(0, 10000).forEach((ev) => {
+    const id = clampStr(ev?.id, 256).trim();
+    const date = clampStr(ev?.date, 32).trim();
+    if (!id || !date || calendarEvents.has(id)) return;
+    calendarEvents.set(id, {
+      user_id: userId,
+      id,
+      uid: ev.uid ? clampStr(ev.uid, 256) : null,
+      title: clampStr(ev.title, 300, 'Untitled Event') || 'Untitled Event',
+      event_date: date,
+      end_date: ev.endDate ? clampStr(ev.endDate, 32) : null,
+      span_days: asNullableInt(ev.spanDays),
+      start_time: ev.time ? clampStr(ev.time, 32) : null,
+      end_time: ev.endTime ? clampStr(ev.endTime, 32) : null,
+      all_day: !!ev.allDay,
+      location: clampStr(ev.location, 500),
+      description: clampStr(ev.description, 20000),
+      source: clampStr(ev.source, 200),
+      rrule: ev.rrule ? clampStr(ev.rrule, 1000) : null,
+      exdates: Array.isArray(ev.exdates) ? ev.exdates : [],
+      rdates: Array.isArray(ev.rdates) ? ev.rdates : [],
+      updated_at: updatedIso,
+    });
+  });
+
+  Object.entries(data.meetingBriefs || {})
+    .slice(0, 5000)
+    .forEach(([rawKey, brief]) => {
+      const prepKey = clampStr(rawKey, 512).trim();
+      if (!prepKey || briefs.has(prepKey)) return;
+      briefs.set(prepKey, {
+        user_id: userId,
+        prep_key: prepKey,
+        title: clampStr(brief?.title, 300),
+        date_str: clampStr(brief?.dateStr, 32),
+        time_str: clampStr(brief?.timeStr, 120),
+        cal_label: clampStr(brief?.calLabel, 120),
+        text: clampStr(brief?.text, 50000),
+        updated_at: asNullableInt(brief?.updatedAt) ?? Date.now(),
+      });
+    });
+
+  return { workstreams, tasks, taskSteps, calendarEvents, briefs };
 }
 
-export async function checkWorkspaceExists(uid: string): Promise<boolean> {
-  const path = `users/${uid}/workspaces/${WORKSPACE_DOC_ID}`;
+function stableRowSignature(row: Record<string, unknown>, omitKeys: string[] = []): string {
+  if (!omitKeys.length) return JSON.stringify(row);
+  const copy = { ...row };
+  for (const k of omitKeys) delete copy[k];
+  return JSON.stringify(copy);
+}
+
+export function createSyncBaseline(data: TrackerData, userId = ''): CloudSyncBaseline {
+  const metaStr = JSON.stringify(buildMetaPayload(data));
+  const flat = buildFlattenedRows(userId, data, '');
+
+  const workstreams = new Map<string, string>();
+  flat.workstreams.forEach((r, k) => workstreams.set(k, stableRowSignature(r)));
+
+  const tasks = new Map<string, string>();
+  flat.tasks.forEach((r, k) => tasks.set(k, stableRowSignature(r)));
+
+  const taskSteps = new Map<string, string>();
+  flat.taskSteps.forEach((r, k) => taskSteps.set(k, stableRowSignature(r)));
+
+  const calendarEvents = new Map<string, string>();
+  flat.calendarEvents.forEach((r, k) =>
+    calendarEvents.set(k, stableRowSignature(r, ['updated_at']))
+  );
+
+  const briefs = new Map<string, string>();
+  flat.briefs.forEach((r, k) => briefs.set(k, stableRowSignature(r)));
+
+  return { metaStr, workstreams, tasks, taskSteps, calendarEvents, briefs };
+}
+
+export function loadLocalWorkspaceCache(userId: string): {
+  data: TrackerData | null;
+  dirty: boolean;
+} {
   try {
-    const snap = await getDoc(doc(db, 'users', uid, 'workspaces', WORKSPACE_DOC_ID));
-    return snap.exists();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+    const dirty = localStorage.getItem(`${WORKSPACE_DIRTY_PREFIX}${userId}`) === '1';
+    const raw = localStorage.getItem(`${WORKSPACE_CACHE_PREFIX}${userId}`);
+    if (!raw) return { data: null, dirty: false };
+    const parsed = JSON.parse(raw) as Partial<TrackerData>;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.workstreams)) {
+      return { data: null, dirty: false };
+    }
+    return { data: hydrateTrackerData(parsed), dirty };
+  } catch {
+    return { data: null, dirty: false };
   }
+}
+
+export function saveLocalWorkspaceCache(
+  userId: string,
+  data: TrackerData,
+  dirty: boolean
+): void {
+  try {
+    localStorage.setItem(`${WORKSPACE_CACHE_PREFIX}${userId}`, JSON.stringify(data));
+    if (dirty) {
+      localStorage.setItem(`${WORKSPACE_DIRTY_PREFIX}${userId}`, '1');
+    } else {
+      localStorage.removeItem(`${WORKSPACE_DIRTY_PREFIX}${userId}`);
+    }
+  } catch {
+    // ignore quota errors
+  }
+  void saveLocalCache(data);
+}
+
+export function markWorkspaceCacheSynced(userId: string): void {
+  try {
+    localStorage.removeItem(`${WORKSPACE_DIRTY_PREFIX}${userId}`);
+  } catch {
+    // ignore
+  }
+}
+
+export async function claimLegacyWorkspaceIfNeeded(): Promise<LegacyClaimResult> {
+  const client = requireSupabase();
+  const { data, error } = await client.rpc('claim_legacy_workspace');
+  if (error) {
+    throw new Error(error.message || 'Unable to check legacy workspace migration.');
+  }
+  if (data && typeof data === 'object') {
+    const obj = data as Record<string, unknown>;
+    return {
+      claimed: Boolean(obj.claimed),
+      reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+      workstreams: typeof obj.workstreams === 'number' ? obj.workstreams : undefined,
+      expenses: typeof obj.expenses === 'number' ? obj.expenses : undefined,
+    };
+  }
+  return { claimed: false };
+}
+
+async function fetchAllRows<T>(
+  table: string,
+  userId: string,
+  orderCol?: string
+): Promise<T[]> {
+  const client = requireSupabase();
+  const pageSize = 1000;
+  const rows: T[] = [];
+  for (let from = 0; ; from += pageSize) {
+    let q = client.from(table).select('*').eq('user_id', userId);
+    if (orderCol) {
+      q = q.order(orderCol, { ascending: true });
+    }
+    const { data, error } = await q.range(from, from + pageSize - 1);
+    if (error) {
+      throw new Error(`Unable to load ${table}: ${error.message}`);
+    }
+    const batch = (data || []) as T[];
+    rows.push(...batch);
+    if (batch.length < pageSize) break;
+  }
+  return rows;
+}
+
+export async function fetchCloudWorkspace(userId: string): Promise<CloudWorkspaceSnapshot> {
+  const client = requireSupabase();
+  const { data: metaRow, error: metaErr } = await client
+    .from('user_workspaces')
+    .select('*')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (metaErr) {
+    throw new Error(`Unable to check cloud workspace: ${metaErr.message}`);
+  }
+
+  if (!metaRow) {
+    return {
+      metaExists: false,
+      version: 'wt_v14',
+      calMeta: { [TRACKER_CAL_KEY]: { colorKey: 'coral', enabled: true } },
+      icsFeeds: [{ id: 'default-row', name: '', url: '', enabled: true }],
+      themeCfg: DEFAULT_THEME,
+      lastAutoSync: null,
+      workstreams: [],
+      meetingBriefs: {},
+      icsEvents: [],
+      selectedExpenseMonth: null,
+    };
+  }
+
+  const [wsRows, taskRows, stepRows, eventRows, briefRows] = await Promise.all([
+    fetchAllRows<Record<string, unknown>>('workstreams', userId, 'sort_order'),
+    fetchAllRows<Record<string, unknown>>('tasks', userId, 'sort_order'),
+    fetchAllRows<Record<string, unknown>>('task_steps', userId, 'sort_order'),
+    fetchAllRows<Record<string, unknown>>('calendar_events', userId, 'event_date'),
+    fetchAllRows<Record<string, unknown>>('meeting_briefs', userId),
+  ]);
+
+  const stepsByTask = new Map<string, Step[]>();
+  for (const r of stepRows) {
+    const taskId = String(r.task_id || '');
+    if (!taskId) continue;
+    const rawColor = typeof r.color === 'string' ? (r.color as Exclude<StepColor, null>) : null;
+    const step: Step = {
+      id: String(r.id),
+      title: typeof r.title === 'string' ? r.title : 'Untitled Step',
+      notes: typeof r.notes === 'string' ? r.notes : '',
+      color: rawColor && VALID_STEP_COLORS.has(rawColor) ? rawColor : null,
+      done: !!r.done,
+      current: !!r.current_step,
+      reminder: !!r.reminder,
+      reminderDate: typeof r.reminder_date === 'string' ? r.reminder_date : null,
+      createdAt: typeof r.created_at === 'number' ? r.created_at : undefined,
+      updatedAt: typeof r.updated_at === 'number' ? r.updated_at : undefined,
+    };
+    const arr = stepsByTask.get(taskId);
+    if (arr) arr.push(step);
+    else stepsByTask.set(taskId, [step]);
+  }
+
+  const tasksByWs = new Map<string, Task[]>();
+  for (const r of taskRows) {
+    const wsId = String(r.workstream_id || '');
+    const taskId = String(r.id || '');
+    if (!wsId || !taskId) continue;
+    const rawStatus = typeof r.status === 'string' ? (r.status as TaskStatus) : 'not-started';
+    const task: Task = {
+      id: taskId,
+      title: typeof r.title === 'string' ? r.title : 'Untitled Task',
+      due: typeof r.due === 'string' ? r.due : '',
+      status: VALID_STATUSES.has(rawStatus) ? rawStatus : 'not-started',
+      notes: typeof r.notes === 'string' ? r.notes : '',
+      completedOpen: !!r.completed_open,
+      steps: stepsByTask.get(taskId) || [],
+      createdAt: typeof r.created_at === 'number' ? r.created_at : undefined,
+      updatedAt: typeof r.updated_at === 'number' ? r.updated_at : undefined,
+    };
+    const arr = tasksByWs.get(wsId);
+    if (arr) arr.push(task);
+    else tasksByWs.set(wsId, [task]);
+  }
+
+  const workstreams: Workstream[] = wsRows.map((r) => {
+    const wsId = String(r.id);
+    const rawPrio = typeof r.priority === 'string' ? (r.priority as PriorityLevel) : 'medium';
+    return {
+      id: wsId,
+      name: typeof r.name === 'string' ? r.name : 'Untitled Workstream',
+      deadline: typeof r.deadline === 'string' ? r.deadline : '',
+      priority: VALID_PRIORITIES.has(rawPrio) ? rawPrio : 'medium',
+      progOverride: typeof r.prog_override === 'number' ? r.prog_override : null,
+      remarks: typeof r.remarks === 'string' ? r.remarks : '',
+      archived: !!r.archived,
+      tasks: tasksByWs.get(wsId) || [],
+      createdAt: typeof r.created_at === 'number' ? r.created_at : undefined,
+      updatedAt: typeof r.updated_at === 'number' ? r.updated_at : undefined,
+    };
+  });
+
+  const icsEvents: IcsEvent[] = eventRows.map((r) => ({
+    id: String(r.id),
+    uid: typeof r.uid === 'string' ? r.uid : String(r.id),
+    title: typeof r.title === 'string' ? r.title : 'Untitled Event',
+    date: typeof r.event_date === 'string' ? r.event_date : '',
+    endDate: typeof r.end_date === 'string' ? r.end_date : null,
+    spanDays: typeof r.span_days === 'number' ? r.span_days : undefined,
+    time: typeof r.start_time === 'string' ? r.start_time : null,
+    endTime: typeof r.end_time === 'string' ? r.end_time : null,
+    allDay: !!r.all_day,
+    location: typeof r.location === 'string' ? r.location : '',
+    description: typeof r.description === 'string' ? r.description : '',
+    source: typeof r.source === 'string' ? r.source : '',
+    rrule: typeof r.rrule === 'string' ? r.rrule : null,
+    exdates: Array.isArray(r.exdates) ? (r.exdates as string[]) : [],
+    rdates: Array.isArray(r.rdates) ? (r.rdates as string[]) : [],
+  }));
+
+  const meetingBriefs: Record<string, MeetingBrief> = {};
+  for (const r of briefRows) {
+    const prepKey = typeof r.prep_key === 'string' ? r.prep_key : '';
+    if (!prepKey) continue;
+    meetingBriefs[prepKey] = {
+      title: typeof r.title === 'string' ? r.title : '',
+      dateStr: typeof r.date_str === 'string' ? r.date_str : '',
+      timeStr: typeof r.time_str === 'string' ? r.time_str : '',
+      calLabel: typeof r.cal_label === 'string' ? r.cal_label : '',
+      text: typeof r.text === 'string' ? r.text : '',
+      updatedAt: typeof r.updated_at === 'number' ? r.updated_at : Date.now(),
+    };
+  }
+
+  const themeCfg = normalizeThemeCfg(metaRow.theme_cfg as Partial<ThemeConfig>);
+  return {
+    metaExists: true,
+    version: typeof metaRow.version === 'string' ? metaRow.version : 'wt_v14',
+    calMeta: decodeCalMeta(metaRow.cal_meta as Record<string, CalMetaEntry>, themeCfg.accent),
+    icsFeeds: normalizeIcsFeeds(metaRow.ics_feeds as IcsFeed[]),
+    themeCfg,
+    lastAutoSync: typeof metaRow.last_auto_sync === 'number' ? metaRow.last_auto_sync : null,
+    workstreams,
+    meetingBriefs,
+    icsEvents,
+    selectedExpenseMonth:
+      typeof metaRow.selected_expense_month === 'string'
+        ? metaRow.selected_expense_month
+        : null,
+  };
 }
 
 export async function loadExistingSeedOrLocalData(): Promise<TrackerData> {
-  // 1. Check existing server sync snapshot if running with Express backend
-  try {
-    const remote = await fetchServerSyncState();
-    if (!remote.unchanged && remote.state && Array.isArray(remote.state.workstreams)) {
-      return hydrateTrackerData(remote.state);
-    }
-  } catch {
-    // ignore if static host or offline
-  }
-
-  // 2. Check browser IndexedDB cache from pre-cloud version
   try {
     if (typeof indexedDB !== 'undefined') {
       const idbData = await new Promise<Partial<TrackerData> | null>((resolve) => {
@@ -402,7 +573,6 @@ export async function loadExistingSeedOrLocalData(): Promise<TrackerData> {
     // ignore
   }
 
-  // 3. Fallback to bundled snapshot JSON
   try {
     return await fetchBundledSeedData();
   } catch {
@@ -410,645 +580,224 @@ export async function loadExistingSeedOrLocalData(): Promise<TrackerData> {
   }
 }
 
-function getFirestoreErrorCode(err: unknown): string {
-  if (err && typeof err === 'object' && 'code' in err) {
-    return String((err as { code?: unknown }).code || '');
+async function upsertInChunks(
+  table: string,
+  onConflict: string,
+  rows: Record<string, unknown>[]
+): Promise<void> {
+  if (!rows.length) return;
+  const client = requireSupabase();
+  for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+    const chunk = rows.slice(i, i + CHUNK_SIZE);
+    const { error } = await client.from(table).upsert(chunk, { onConflict });
+    if (error) {
+      throw new Error(`Failed saving ${table}: ${error.message}`);
+    }
   }
-  return '';
+}
+
+async function deleteByIdsInChunks(
+  table: string,
+  userId: string,
+  idColumn: string,
+  ids: string[]
+): Promise<void> {
+  if (!ids.length) return;
+  const client = requireSupabase();
+  for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + CHUNK_SIZE);
+    const { error } = await client
+      .from(table)
+      .delete()
+      .eq('user_id', userId)
+      .in(idColumn, chunk);
+    if (error) {
+      throw new Error(`Failed removing rows from ${table}: ${error.message}`);
+    }
+  }
 }
 
 export async function initializeCloudWorkspace(
-  uid: string,
+  userId: string,
+  userEmail: string | null | undefined,
   initialData: TrackerData,
-  replaceExisting = false
+  replaceExisting = false,
+  selectedExpenseMonth?: string | null
 ): Promise<CloudSyncBaseline> {
-  const metaPath = `users/${uid}/workspaces/${WORKSPACE_DOC_ID}`;
-  const metaRef = doc(db, 'users', uid, 'workspaces', WORKSPACE_DOC_ID);
+  const client = requireSupabase();
+  const nowIso = new Date().toISOString();
+  const cleanEmail = userEmail ? userEmail.trim().toLowerCase() : null;
   const metaPayload = buildMetaPayload(initialData);
+  const flat = buildFlattenedRows(userId, initialData, nowIso);
 
-  // Inspect existing docs first so we preserve immutable createdAt on retries/resets
-  const [wsSnap, briefSnap, chunkSnap, existingMeta] = await Promise.all([
-    getDocs(
-      query(
-        collection(db, 'users', uid, 'workstreams'),
-        where('ownerId', '==', uid),
-        limit(MAX_WORKSTREAMS)
-      )
-    ).catch((error) =>
-      handleFirestoreError(error, OperationType.LIST, `users/${uid}/workstreams`)
+  if (replaceExisting) {
+    const [exWs, exTasks, exSteps, exEvents, exBriefs] = await Promise.all([
+      client.from('workstreams').select('id').eq('user_id', userId),
+      client.from('tasks').select('id').eq('user_id', userId),
+      client.from('task_steps').select('id').eq('user_id', userId),
+      client.from('calendar_events').select('id').eq('user_id', userId),
+      client.from('meeting_briefs').select('prep_key').eq('user_id', userId),
+    ]);
+
+    const staleWs = (exWs.data || [])
+      .map((r) => String(r.id))
+      .filter((id) => !flat.workstreams.has(id));
+    const staleTasks = (exTasks.data || [])
+      .map((r) => String(r.id))
+      .filter((id) => !flat.tasks.has(id));
+    const staleSteps = (exSteps.data || [])
+      .map((r) => String(r.id))
+      .filter((id) => !flat.taskSteps.has(id));
+    const staleEvents = (exEvents.data || [])
+      .map((r) => String(r.id))
+      .filter((id) => !flat.calendarEvents.has(id));
+    const staleBriefs = (exBriefs.data || [])
+      .map((r) => String(r.prep_key))
+      .filter((k) => !flat.briefs.has(k));
+
+    await Promise.all([
+      deleteByIdsInChunks('task_steps', userId, 'id', staleSteps),
+      deleteByIdsInChunks('tasks', userId, 'id', staleTasks),
+      deleteByIdsInChunks('workstreams', userId, 'id', staleWs),
+      deleteByIdsInChunks('calendar_events', userId, 'id', staleEvents),
+      deleteByIdsInChunks('meeting_briefs', userId, 'prep_key', staleBriefs),
+    ]);
+  }
+
+  await Promise.all([
+    upsertInChunks('workstreams', 'user_id,id', Array.from(flat.workstreams.values())),
+    upsertInChunks('tasks', 'user_id,id', Array.from(flat.tasks.values())),
+    upsertInChunks('task_steps', 'user_id,id', Array.from(flat.taskSteps.values())),
+    upsertInChunks(
+      'calendar_events',
+      'user_id,id',
+      Array.from(flat.calendarEvents.values())
     ),
-    getDocs(
-      query(
-        collection(db, 'users', uid, 'meetingBriefs'),
-        where('ownerId', '==', uid),
-        limit(MAX_BRIEFS)
-      )
-    ).catch((error) =>
-      handleFirestoreError(error, OperationType.LIST, `users/${uid}/meetingBriefs`)
-    ),
-    getDocs(
-      query(
-        collection(db, 'users', uid, 'icsChunks'),
-        where('ownerId', '==', uid),
-        limit(MAX_CHUNKS)
-      )
-    ).catch((error) =>
-      handleFirestoreError(error, OperationType.LIST, `users/${uid}/icsChunks`)
-    ),
-    getDoc(metaRef).catch((error) =>
-      handleFirestoreError(error, OperationType.GET, metaPath)
-    ),
+    upsertInChunks('meeting_briefs', 'user_id,prep_key', Array.from(flat.briefs.values())),
   ]);
 
-  const existingWsIds = new Set<string>();
-  wsSnap.forEach((d) => existingWsIds.add(d.id));
-  const existingBriefIds = new Set<string>();
-  briefSnap.forEach((d) => existingBriefIds.add(d.id));
-  const existingChunkIds = new Set<string>();
-  chunkSnap.forEach((d) => existingChunkIds.add(d.id));
-
-  const wsList = (initialData.workstreams || []).slice(0, MAX_WORKSTREAMS);
-  const wsPayloads = wsList.map((ws, idx) => buildWorkstreamPayload(ws, idx));
-  const nextWsIds = new Set(wsPayloads.map((p) => p.id));
-
-  const briefEntries = Object.entries(initialData.meetingBriefs || {})
-    .slice(0, MAX_BRIEFS)
-    .filter(([prepKey]) => !!prepKey)
-    .map(([prepKey, brief]) => ({
-      docId: toBriefDocId(prepKey),
-      payload: buildBriefPayload(prepKey, brief),
-    }));
-  const nextBriefIds = new Set(briefEntries.map((b) => b.docId));
-
-  const chunks = chunkIcsEvents(initialData.icsEvents || []);
-  const nextChunkIds = new Set(chunks.map((c) => c.id));
-
-  // If replacing an existing workspace, delete obsolete documents first
-  if (replaceExisting) {
-    const delBatch = writeBatch(db);
-    let hasDeletes = false;
-    wsSnap.forEach((d) => {
-      if (!nextWsIds.has(d.id)) {
-        delBatch.delete(d.ref);
-        hasDeletes = true;
-      }
-    });
-    briefSnap.forEach((d) => {
-      if (!nextBriefIds.has(d.id)) {
-        delBatch.delete(d.ref);
-        hasDeletes = true;
-      }
-    });
-    chunkSnap.forEach((d) => {
-      if (!nextChunkIds.has(d.id)) {
-        delBatch.delete(d.ref);
-        hasDeletes = true;
-      }
-    });
-    if (hasDeletes) {
-      try {
-        await delBatch.commit();
-      } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
-      }
-    }
+  const workspaceRow: Record<string, unknown> = {
+    user_id: userId,
+    owner_email: cleanEmail,
+    version: metaPayload.version,
+    ws_idx: metaPayload.wsIdx,
+    task_idx: metaPayload.taskIdx,
+    cal_meta: metaPayload.calMeta,
+    ics_feeds: metaPayload.icsFeeds,
+    theme_cfg: metaPayload.themeCfg,
+    last_auto_sync: metaPayload.lastAutoSync,
+    updated_at: nowIso,
+  };
+  if (selectedExpenseMonth !== undefined) {
+    workspaceRow.selected_expense_month = selectedExpenseMonth;
   }
 
-  // Write workstreams & briefs BEFORE workspaces/main so listeners never render an empty state
-  if (wsPayloads.length > 0 || briefEntries.length > 0) {
-    const batch = writeBatch(db);
-    wsPayloads.forEach((p) => {
-      const ref = doc(db, 'users', uid, 'workstreams', p.id);
-      if (existingWsIds.has(p.id)) {
-        batch.update(ref, {
-          name: p.name,
-          deadline: p.deadline,
-          priority: p.priority,
-          progOverride: p.progOverride,
-          remarks: p.remarks,
-          archived: p.archived,
-          order: p.order,
-          tasks: p.tasks,
-          clientUpdatedAt: p.clientUpdatedAt,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        batch.set(ref, {
-          ownerId: uid,
-          ...p,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    });
-    briefEntries.forEach(({ docId, payload }) => {
-      const ref = doc(db, 'users', uid, 'meetingBriefs', docId);
-      if (existingBriefIds.has(docId)) {
-        batch.update(ref, {
-          title: payload.title,
-          dateStr: payload.dateStr,
-          timeStr: payload.timeStr,
-          calLabel: payload.calLabel,
-          text: payload.text,
-          clientUpdatedAt: payload.clientUpdatedAt,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        batch.set(ref, {
-          ownerId: uid,
-          ...payload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    });
-    try {
-      await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `users/${uid}/workstreams`);
-    }
+  const { error: wsErr } = await client
+    .from('user_workspaces')
+    .upsert(workspaceRow, { onConflict: 'user_id' });
+  if (wsErr) {
+    throw new Error(`Failed saving workspace settings: ${wsErr.message}`);
   }
 
-  // Write chunked calendar events preserving createdAt if a chunk already exists
-  for (const chunk of chunks) {
-    const cPath = `users/${uid}/icsChunks/${chunk.id}`;
-    const cRef = doc(db, 'users', uid, 'icsChunks', chunk.id);
-    try {
-      if (existingChunkIds.has(chunk.id)) {
-        await updateDoc(cRef, {
-          chunkIndex: chunk.chunkIndex,
-          source: chunk.source,
-          events: chunk.events,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        await setDoc(cRef, {
-          ownerId: uid,
-          chunkIndex: chunk.chunkIndex,
-          source: chunk.source,
-          events: chunk.events,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, cPath);
-    }
-  }
-
-  // Commit workspaces/main LAST as the readiness marker
-  try {
-    if (existingMeta.exists()) {
-      await updateDoc(metaRef, {
-        ...metaPayload,
-        seedInitialized: true,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(metaRef, {
-        ownerId: uid,
-        ...metaPayload,
-        seedInitialized: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, metaPath);
-  }
-
-  return createSyncBaseline(initialData);
+  saveLocalWorkspaceCache(userId, initialData, false);
+  return createSyncBaseline(initialData, userId);
 }
 
 export async function syncWorkspaceDiffToCloud(
-  uid: string,
+  userId: string,
+  userEmail: string | null | undefined,
   baseline: CloudSyncBaseline,
   data: TrackerData
 ): Promise<CloudSyncBaseline> {
+  const client = requireSupabase();
+  const nowIso = new Date().toISOString();
+  const cleanEmail = userEmail ? userEmail.trim().toLowerCase() : null;
+
   const nextBaseline: CloudSyncBaseline = {
     metaStr: baseline.metaStr,
     workstreams: new Map(baseline.workstreams),
+    tasks: new Map(baseline.tasks),
+    taskSteps: new Map(baseline.taskSteps),
+    calendarEvents: new Map(baseline.calendarEvents),
     briefs: new Map(baseline.briefs),
-    icsChunks: new Map(baseline.icsChunks),
   };
 
   // 1. Workspace metadata diff
   const metaPayload = buildMetaPayload(data);
   const nextMetaStr = JSON.stringify(metaPayload);
   if (nextMetaStr !== baseline.metaStr) {
-    const metaPath = `users/${uid}/workspaces/${WORKSPACE_DOC_ID}`;
-    const metaRef = doc(db, 'users', uid, 'workspaces', WORKSPACE_DOC_ID);
-    try {
-      await updateDoc(metaRef, {
-        ...metaPayload,
-        seedInitialized: true,
-        updatedAt: serverTimestamp(),
-      });
-      nextBaseline.metaStr = nextMetaStr;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, metaPath);
-    }
+    const { error } = await client
+      .from('user_workspaces')
+      .upsert(
+        {
+          user_id: userId,
+          owner_email: cleanEmail,
+          version: metaPayload.version,
+          ws_idx: metaPayload.wsIdx,
+          task_idx: metaPayload.taskIdx,
+          cal_meta: metaPayload.calMeta,
+          ics_feeds: metaPayload.icsFeeds,
+          theme_cfg: metaPayload.themeCfg,
+          last_auto_sync: metaPayload.lastAutoSync,
+          updated_at: nowIso,
+        },
+        { onConflict: 'user_id' }
+      );
+    if (error) throw new Error(`Failed syncing workspace settings: ${error.message}`);
+    nextBaseline.metaStr = nextMetaStr;
   }
 
-  const upsertDocSafe = async (
-    ref: ReturnType<typeof doc>,
-    createData: Record<string, unknown>,
-    updateData: Record<string, unknown>,
-    path: string,
-    preferUpdate: boolean
+  // 2. Flatten rows & compute per-table diffs
+  const flat = buildFlattenedRows(userId, data, nowIso);
+
+  const computeDiff = (
+    nextMap: Map<string, Record<string, unknown>>,
+    prevSigMap: Map<string, string>,
+    omitKeys: string[] = []
   ) => {
-    if (preferUpdate) {
-      try {
-        await updateDoc(ref, updateData);
-        return;
-      } catch (err) {
-        if (getFirestoreErrorCode(err) === 'not-found') {
-          try {
-            await setDoc(ref, createData);
-            return;
-          } catch (createErr) {
-            handleFirestoreError(createErr, OperationType.CREATE, path);
-          }
-        }
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
-    } else {
-      try {
-        await setDoc(ref, createData);
-        return;
-      } catch (err) {
-        // Handle multi-device create race where another tab/PWA created the doc first
-        if (getFirestoreErrorCode(err) === 'permission-denied') {
-          try {
-            await updateDoc(ref, updateData);
-            return;
-          } catch {
-            // Fall through to report the original create error
-          }
-        }
-        handleFirestoreError(err, OperationType.CREATE, path);
+    const toUpsert: Record<string, unknown>[] = [];
+    const nextSigs = new Map<string, string>();
+    for (const [key, row] of nextMap.entries()) {
+      const sig = stableRowSignature(row, omitKeys);
+      nextSigs.set(key, sig);
+      if (prevSigMap.get(key) !== sig) {
+        toUpsert.push(row);
       }
     }
+    const toDelete: string[] = [];
+    for (const oldKey of prevSigMap.keys()) {
+      if (!nextMap.has(oldKey)) {
+        toDelete.push(oldKey);
+      }
+    }
+    return { toUpsert, toDelete, nextSigs };
   };
 
-  // 2. Workstreams diff
-  const nextWsMap = new Map<string, ReturnType<typeof buildWorkstreamPayload>>();
-  (data.workstreams || []).slice(0, MAX_WORKSTREAMS).forEach((ws, idx) => {
-    const p = buildWorkstreamPayload(ws, idx);
-    nextWsMap.set(p.id, p);
-  });
+  const wsDiff = computeDiff(flat.workstreams, baseline.workstreams);
+  const taskDiff = computeDiff(flat.tasks, baseline.tasks);
+  const stepDiff = computeDiff(flat.taskSteps, baseline.taskSteps);
+  const evDiff = computeDiff(flat.calendarEvents, baseline.calendarEvents, ['updated_at']);
+  const briefDiff = computeDiff(flat.briefs, baseline.briefs);
 
-  const wsWrites: Promise<void>[] = [];
-  for (const [id, payload] of nextWsMap.entries()) {
-    const str = JSON.stringify(payload);
-    const prevStr = baseline.workstreams.get(id);
-    if (str === prevStr) continue;
-    const wsPath = `users/${uid}/workstreams/${id}`;
-    const wsRef = doc(db, 'users', uid, 'workstreams', id);
-    const createPayload = {
-      ownerId: uid,
-      ...payload,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    const updatePayload = {
-      name: payload.name,
-      deadline: payload.deadline,
-      priority: payload.priority,
-      progOverride: payload.progOverride,
-      remarks: payload.remarks,
-      archived: payload.archived,
-      order: payload.order,
-      tasks: payload.tasks,
-      clientUpdatedAt: payload.clientUpdatedAt,
-      updatedAt: serverTimestamp(),
-    };
-    wsWrites.push(
-      upsertDocSafe(wsRef, createPayload, updatePayload, wsPath, prevStr !== undefined).then(
-        () => {
-          nextBaseline.workstreams.set(id, str);
-        }
-      )
-    );
-  }
-  for (const oldId of baseline.workstreams.keys()) {
-    if (nextWsMap.has(oldId)) continue;
-    const wsPath = `users/${uid}/workstreams/${oldId}`;
-    wsWrites.push(
-      deleteDoc(doc(db, 'users', uid, 'workstreams', oldId))
-        .then(() => {
-          nextBaseline.workstreams.delete(oldId);
-        })
-        .catch((error) => {
-          if (getFirestoreErrorCode(error) === 'not-found') {
-            nextBaseline.workstreams.delete(oldId);
-            return;
-          }
-          handleFirestoreError(error, OperationType.DELETE, wsPath);
-        })
-    );
-  }
-  if (wsWrites.length) await Promise.all(wsWrites);
+  await Promise.all([
+    upsertInChunks('workstreams', 'user_id,id', wsDiff.toUpsert),
+    upsertInChunks('tasks', 'user_id,id', taskDiff.toUpsert),
+    upsertInChunks('task_steps', 'user_id,id', stepDiff.toUpsert),
+    upsertInChunks('calendar_events', 'user_id,id', evDiff.toUpsert),
+    upsertInChunks('meeting_briefs', 'user_id,prep_key', briefDiff.toUpsert),
+    deleteByIdsInChunks('task_steps', userId, 'id', stepDiff.toDelete),
+    deleteByIdsInChunks('tasks', userId, 'id', taskDiff.toDelete),
+    deleteByIdsInChunks('workstreams', userId, 'id', wsDiff.toDelete),
+    deleteByIdsInChunks('calendar_events', userId, 'id', evDiff.toDelete),
+    deleteByIdsInChunks('meeting_briefs', userId, 'prep_key', briefDiff.toDelete),
+  ]);
 
-  // 3. Meeting briefs diff
-  const nextBriefMap = new Map<string, ReturnType<typeof buildBriefPayload>>();
-  Object.entries(data.meetingBriefs || {})
-    .slice(0, MAX_BRIEFS)
-    .forEach(([prepKey, brief]) => {
-      if (!prepKey) return;
-      nextBriefMap.set(toBriefDocId(prepKey), buildBriefPayload(prepKey, brief));
-    });
+  nextBaseline.workstreams = wsDiff.nextSigs;
+  nextBaseline.tasks = taskDiff.nextSigs;
+  nextBaseline.taskSteps = stepDiff.nextSigs;
+  nextBaseline.calendarEvents = evDiff.nextSigs;
+  nextBaseline.briefs = briefDiff.nextSigs;
 
-  const briefWrites: Promise<void>[] = [];
-  for (const [docId, payload] of nextBriefMap.entries()) {
-    const str = JSON.stringify(payload);
-    const prevStr = baseline.briefs.get(docId);
-    if (str === prevStr) continue;
-    const bPath = `users/${uid}/meetingBriefs/${docId}`;
-    const bRef = doc(db, 'users', uid, 'meetingBriefs', docId);
-    const createPayload = {
-      ownerId: uid,
-      ...payload,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    const updatePayload = {
-      title: payload.title,
-      dateStr: payload.dateStr,
-      timeStr: payload.timeStr,
-      calLabel: payload.calLabel,
-      text: payload.text,
-      clientUpdatedAt: payload.clientUpdatedAt,
-      updatedAt: serverTimestamp(),
-    };
-    briefWrites.push(
-      upsertDocSafe(bRef, createPayload, updatePayload, bPath, prevStr !== undefined).then(
-        () => {
-          nextBaseline.briefs.set(docId, str);
-        }
-      )
-    );
-  }
-  for (const oldDocId of baseline.briefs.keys()) {
-    if (nextBriefMap.has(oldDocId)) continue;
-    const bPath = `users/${uid}/meetingBriefs/${oldDocId}`;
-    briefWrites.push(
-      deleteDoc(doc(db, 'users', uid, 'meetingBriefs', oldDocId))
-        .then(() => {
-          nextBaseline.briefs.delete(oldDocId);
-        })
-        .catch((error) => {
-          if (getFirestoreErrorCode(error) === 'not-found') {
-            nextBaseline.briefs.delete(oldDocId);
-            return;
-          }
-          handleFirestoreError(error, OperationType.DELETE, bPath);
-        })
-    );
-  }
-  if (briefWrites.length) await Promise.all(briefWrites);
-
-  // 4. Chunked ICS events diff
-  const nextChunks = chunkIcsEvents(data.icsEvents || []);
-  const nextChunkMap = new Map<string, IcsChunkData>();
-  for (const c of nextChunks) nextChunkMap.set(c.id, c);
-
-  const chunkWrites: Promise<void>[] = [];
-  for (const [id, c] of nextChunkMap.entries()) {
-    const str = JSON.stringify({
-      chunkIndex: c.chunkIndex,
-      source: c.source,
-      events: c.events,
-    });
-    const prevStr = baseline.icsChunks.get(id);
-    if (str === prevStr) continue;
-    const cPath = `users/${uid}/icsChunks/${id}`;
-    const cRef = doc(db, 'users', uid, 'icsChunks', id);
-    const createPayload = {
-      ownerId: uid,
-      chunkIndex: c.chunkIndex,
-      source: c.source,
-      events: c.events,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    const updatePayload = {
-      chunkIndex: c.chunkIndex,
-      source: c.source,
-      events: c.events,
-      updatedAt: serverTimestamp(),
-    };
-    chunkWrites.push(
-      upsertDocSafe(cRef, createPayload, updatePayload, cPath, prevStr !== undefined).then(
-        () => {
-          nextBaseline.icsChunks.set(id, str);
-        }
-      )
-    );
-  }
-  for (const oldId of baseline.icsChunks.keys()) {
-    if (nextChunkMap.has(oldId)) continue;
-    const cPath = `users/${uid}/icsChunks/${oldId}`;
-    chunkWrites.push(
-      deleteDoc(doc(db, 'users', uid, 'icsChunks', oldId))
-        .then(() => {
-          nextBaseline.icsChunks.delete(oldId);
-        })
-        .catch((error) => {
-          if (getFirestoreErrorCode(error) === 'not-found') {
-            nextBaseline.icsChunks.delete(oldId);
-            return;
-          }
-          handleFirestoreError(error, OperationType.DELETE, cPath);
-        })
-    );
-  }
-  if (chunkWrites.length) await Promise.all(chunkWrites);
-
+  markWorkspaceCacheSynced(userId);
   return nextBaseline;
-}
-
-export interface SubscribeCallbacks {
-  onSnapshot: (state: CloudWorkspaceSnapshot) => void;
-  onError: (err: unknown) => void;
-}
-
-export function subscribeCloudWorkspace(
-  uid: string,
-  callbacks: SubscribeCallbacks
-): () => void {
-  let metaLoaded = false;
-  let wsLoaded = false;
-  let briefsLoaded = false;
-  let chunksLoaded = false;
-
-  const current: CloudWorkspaceSnapshot = {
-    metaLoaded: false,
-    metaExists: false,
-    version: 'wt_v14',
-    calMeta: { [TRACKER_CAL_KEY]: { colorKey: 'coral', enabled: true } },
-    icsFeeds: [{ id: 'default-row', name: '', url: '', enabled: true }],
-    themeCfg: DEFAULT_THEME,
-    lastAutoSync: null,
-    workstreams: [],
-    meetingBriefs: {},
-    icsEvents: [],
-  };
-
-  const emitIfReady = () => {
-    if (!metaLoaded || !wsLoaded || !briefsLoaded || !chunksLoaded) return;
-    callbacks.onSnapshot({
-      ...current,
-      metaLoaded: true,
-    });
-  };
-
-  const unsubs: Unsubscribe[] = [];
-
-  const handleListenerError = (
-    err: unknown,
-    op: OperationType,
-    path: string
-  ) => {
-    const code = getFirestoreErrorCode(err);
-    callbacks.onError(err);
-    if (code === 'unavailable' || code === 'resource-exhausted') {
-      return;
-    }
-    handleFirestoreError(err, op, path);
-  };
-
-  const metaPath = `users/${uid}/workspaces/${WORKSPACE_DOC_ID}`;
-  unsubs.push(
-    onSnapshot(
-      doc(db, 'users', uid, 'workspaces', WORKSPACE_DOC_ID),
-      (snap) => {
-        metaLoaded = true;
-        current.metaExists = snap.exists();
-        if (snap.exists()) {
-          const d = snap.data();
-          const themeCfg = normalizeThemeCfg(d.themeCfg as Partial<ThemeConfig>);
-          current.version = typeof d.version === 'string' ? d.version : 'wt_v14';
-          current.themeCfg = themeCfg;
-          current.calMeta = decodeCalMetaFromCloud(
-            d.calMeta as Record<string, CalMetaEntry>,
-            themeCfg.accent
-          );
-          current.icsFeeds = normalizeIcsFeeds(d.icsFeeds as IcsFeed[]);
-          current.lastAutoSync = typeof d.lastAutoSync === 'number' ? d.lastAutoSync : null;
-        }
-        emitIfReady();
-      },
-      (err) => {
-        handleListenerError(err, OperationType.GET, metaPath);
-      }
-    )
-  );
-
-  const wsPath = `users/${uid}/workstreams`;
-  unsubs.push(
-    onSnapshot(
-      query(
-        collection(db, 'users', uid, 'workstreams'),
-        where('ownerId', '==', uid),
-        limit(MAX_WORKSTREAMS)
-      ),
-      (snap) => {
-        wsLoaded = true;
-        const rows: { order: number; ws: Workstream }[] = [];
-        snap.forEach((docSnap) => {
-          const d = docSnap.data();
-          rows.push({
-            order: typeof d.order === 'number' ? d.order : rows.length,
-            ws: {
-              id: typeof d.id === 'string' ? d.id : docSnap.id,
-              name: typeof d.name === 'string' ? d.name : 'Untitled Workstream',
-              deadline: typeof d.deadline === 'string' ? d.deadline : '',
-              priority: VALID_PRIORITIES.has(d.priority as PriorityLevel)
-                ? (d.priority as PriorityLevel)
-                : 'medium',
-              progOverride: typeof d.progOverride === 'number' ? d.progOverride : null,
-              remarks: typeof d.remarks === 'string' ? d.remarks : '',
-              archived: !!d.archived,
-              tasks: Array.isArray(d.tasks) ? d.tasks : [],
-              createdAt:
-                typeof d.clientCreatedAt === 'number' ? d.clientCreatedAt : undefined,
-              updatedAt:
-                typeof d.clientUpdatedAt === 'number' ? d.clientUpdatedAt : undefined,
-            },
-          });
-        });
-        rows.sort((a, b) => a.order - b.order);
-        current.workstreams = rows.map((r) => r.ws);
-        emitIfReady();
-      },
-      (err) => {
-        handleListenerError(err, OperationType.LIST, wsPath);
-      }
-    )
-  );
-
-  const briefsPath = `users/${uid}/meetingBriefs`;
-  unsubs.push(
-    onSnapshot(
-      query(
-        collection(db, 'users', uid, 'meetingBriefs'),
-        where('ownerId', '==', uid),
-        limit(MAX_BRIEFS)
-      ),
-      (snap) => {
-        briefsLoaded = true;
-        const map: Record<string, MeetingBrief> = {};
-        snap.forEach((docSnap) => {
-          const d = docSnap.data();
-          if (typeof d.prepKey !== 'string' || !d.prepKey) return;
-          map[d.prepKey] = {
-            title: typeof d.title === 'string' ? d.title : '',
-            dateStr: typeof d.dateStr === 'string' ? d.dateStr : '',
-            timeStr: typeof d.timeStr === 'string' ? d.timeStr : '',
-            calLabel: typeof d.calLabel === 'string' ? d.calLabel : '',
-            text: typeof d.text === 'string' ? d.text : '',
-            updatedAt: typeof d.clientUpdatedAt === 'number' ? d.clientUpdatedAt : Date.now(),
-          };
-        });
-        current.meetingBriefs = map;
-        emitIfReady();
-      },
-      (err) => {
-        handleListenerError(err, OperationType.LIST, briefsPath);
-      }
-    )
-  );
-
-  const chunksPath = `users/${uid}/icsChunks`;
-  unsubs.push(
-    onSnapshot(
-      query(
-        collection(db, 'users', uid, 'icsChunks'),
-        where('ownerId', '==', uid),
-        limit(MAX_CHUNKS)
-      ),
-      (snap) => {
-        chunksLoaded = true;
-        const chunks: { chunkIndex: number; events: IcsEvent[] }[] = [];
-        snap.forEach((docSnap) => {
-          const d = docSnap.data();
-          chunks.push({
-            chunkIndex: typeof d.chunkIndex === 'number' ? d.chunkIndex : chunks.length,
-            events: Array.isArray(d.events) ? (d.events as IcsEvent[]) : [],
-          });
-        });
-        chunks.sort((a, b) => a.chunkIndex - b.chunkIndex);
-        current.icsEvents = chunks.flatMap((c) => c.events);
-        emitIfReady();
-      },
-      (err) => {
-        handleListenerError(err, OperationType.LIST, chunksPath);
-      }
-    )
-  );
-
-  return () => {
-    unsubs.forEach((u) => u());
-  };
 }

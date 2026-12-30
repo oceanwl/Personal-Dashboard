@@ -52,7 +52,6 @@ const ENV_SUPABASE_URL = stripQuotes(import.meta.env.VITE_SUPABASE_URL);
 const ENV_SUPABASE_ANON_KEY = stripQuotes(import.meta.env.VITE_SUPABASE_ANON_KEY);
 const ENV_SUPABASE_PUBLISHABLE_KEY = stripQuotes(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY);
 const ENV_SUPABASE_ASSISTANT_FN = stripQuotes(import.meta.env.VITE_SUPABASE_ASSISTANT_FUNCTION);
-const ENV_SUPABASE_EXPORT_FN = stripQuotes(import.meta.env.VITE_SUPABASE_EXPORT_FUNCTION);
 const ENV_API_BASE_URL = stripQuotes(import.meta.env.VITE_API_BASE_URL);
 const ENV_ICS_PROXY_URL = stripQuotes(import.meta.env.VITE_ICS_PROXY_URL);
 const ENV_SUPABASE_ICS_PROXY_FN = stripQuotes(import.meta.env.VITE_SUPABASE_ICS_PROXY_FUNCTION);
@@ -90,17 +89,15 @@ export function resolveAssistantEndpoint(): ResolvedAssistantEndpoint {
 }
 
 /**
- * Builds authenticated headers for assistant requests.
- * For Supabase Edge Functions, includes the public anon/publishable `apikey` header
- * alongside the signed Firebase ID token in `Authorization`.
+ * Builds authenticated headers for assistant requests using the signed-in Supabase session token.
  */
 export function buildAssistantHeaders(
-  firebaseIdToken: string,
+  supabaseAccessToken: string,
   mode: AssistantEndpointMode
 ): Record<string, string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    Authorization: `Bearer ${firebaseIdToken}`,
+    Authorization: `Bearer ${supabaseAccessToken}`,
     'x-client-info': 'productivity-tools-web',
   };
   if (mode === 'supabase') {
@@ -145,8 +142,8 @@ export function formatAssistantErrorMessage(
     }
     return 'AI backend is not reachable from this static host yet. Set VITE_SUPABASE_URL (and VITE_SUPABASE_ANON_KEY) or VITE_API_BASE_URL in your GitHub Actions build.';
   }
-  if (status === 401 && mode === 'supabase' && /invalid jwt/i.test(clean)) {
-    return 'Supabase rejected the Firebase sign-in token. Redeploy the assistant Edge Function with verify_jwt disabled (--no-verify-jwt) so it can verify Firebase tokens directly.';
+  if (status === 401) {
+    return clean || 'Your Supabase sign-in session expired. Please sign out and sign back in.';
   }
   if (status === 500 && /GEMINI_API_KEY/i.test(clean)) {
     return mode === 'supabase'
@@ -158,33 +155,3 @@ export function formatAssistantErrorMessage(
   }
   return clean || `Request failed (HTTP ${status})`;
 }
-
-/**
- * Resolves the Supabase Edge Function endpoint used to export workspace data.
- * Returns null if VITE_SUPABASE_URL is not configured in the build.
- */
-export function resolveExportDataEndpoint(): ResolvedAssistantEndpoint | null {
-  const supabaseBase = normalizeHttpBase(ENV_SUPABASE_URL);
-  if (!supabaseBase) return null;
-  const fnNameRaw = ENV_SUPABASE_EXPORT_FN || 'export-data';
-  const fnName = encodeURIComponent(fnNameRaw.replace(/^\/+|\/+$/g, ''));
-  return {
-    url: `${supabaseBase}/functions/v1/${fnName}`,
-    mode: 'supabase',
-  };
-}
-
-export function formatExportErrorMessage(status: number, detail: string): string {
-  const clean = (detail || '').trim();
-  if (status === 404 || status === 405) {
-    return 'Supabase export function not found. Deploy "export-data" to your Supabase project first.';
-  }
-  if (status === 401 && /invalid jwt/i.test(clean)) {
-    return 'Supabase rejected the Firebase sign-in token. Redeploy "export-data" with --no-verify-jwt.';
-  }
-  if (status === 500 && /does not exist|schema\.sql/i.test(clean)) {
-    return clean;
-  }
-  return clean || `Export failed (HTTP ${status})`;
-}
-

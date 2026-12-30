@@ -170,32 +170,32 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
         <div
           className={`flex-1 min-h-0 px-3 py-3 lg:p-5 ${
             messages.length === 0
-              ? 'overflow-hidden flex flex-col justify-center'
+              ? 'overflow-y-auto overscroll-y-contain flex flex-col'
               : 'overflow-y-auto overscroll-y-contain space-y-4'
           }`}
         >
           {messages.length === 0 ? (
-            <div className="flex flex-col items-center justify-center text-center">
+            <div className="my-auto flex flex-col items-center justify-center text-center py-1">
               <div
-                className="w-10 h-10 rounded-2xl flex items-center justify-center text-white mb-2.5 shrink-0"
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center text-white mb-2 sm:mb-2.5 shrink-0"
                 style={{
                   background: 'var(--accent)',
                   boxShadow: '0 4px 14px var(--a-ring)',
                 }}
               >
-                <Sparkles className="w-4.5 h-4.5" />
+                <Sparkles className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
               </div>
-              <h2 className="font-display text-[15px] lg:text-[16px] font-bold text-[var(--text)] mb-3.5">
+              <h2 className="font-display text-[15px] lg:text-[16px] font-bold text-[var(--text)] mb-2.5 sm:mb-3.5">
                 Ask or update anything
               </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-lg">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-2 w-full max-w-lg">
                 {STARTER_PROMPTS.map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => void handlePromptClick(prompt)}
                     disabled={busy}
-                    className="text-left px-3 py-2.5 rounded-xl bg-[var(--s2)] hover:bg-[var(--s3)] border border-[var(--border)] hover:border-[var(--bh)] text-[12.5px] font-medium text-[var(--text)] leading-snug transition-colors cursor-pointer disabled:opacity-50"
+                    className="text-left px-3 py-2 sm:py-2.5 rounded-xl bg-[var(--s2)] hover:bg-[var(--s3)] border border-[var(--border)] hover:border-[var(--bh)] text-[12px] sm:text-[12.5px] font-medium text-[var(--text)] leading-snug transition-colors cursor-pointer disabled:opacity-50"
                   >
                     {prompt}
                   </button>
@@ -342,7 +342,7 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
               onKeyDown={handleKeyDown}
               disabled={busy}
               placeholder="Ask about your data or request a change…"
-              className="flex-1 resize-none rounded-xl bg-[var(--input-bg)] border border-[var(--border)] focus:border-[var(--accent)] outline-none px-3 py-2 text-[13px] text-[var(--text)] placeholder:text-[var(--light)] leading-snug max-h-[120px] disabled:opacity-60"
+              className="assistant-composer-textarea flex-1 resize-none rounded-xl bg-[var(--input-bg)] border border-[var(--border)] focus:border-[var(--accent)] outline-none px-2.5 sm:px-3 py-2 text-[13px] text-[var(--text)] placeholder:text-[var(--light)] leading-snug max-h-[120px] disabled:opacity-60"
             />
             <button
               type="submit"
