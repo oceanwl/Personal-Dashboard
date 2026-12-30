@@ -80,7 +80,15 @@ export async function sendEmailMagicLink(email: string): Promise<void> {
     },
   });
   if (error) {
-    throw new Error(error.message || 'Unable to send magic link.');
+    const rawMsg = (error.message || '').trim();
+    const isRejectedEmail =
+      /database error saving new user|signups not allowed|user not found|whitelist|not allowed|not authorized|unauthorized email|invalid email/i.test(
+        rawMsg
+      );
+    if (isRejectedEmail) {
+      throw new Error('Email is invalid');
+    }
+    throw new Error(rawMsg || 'Unable to send magic link.');
   }
 }
 
