@@ -122,9 +122,7 @@ export default defineConfig(() => {
         'react-dom',
         'react-dom/client',
         'lucide-react',
-        'firebase/app',
-        'firebase/auth',
-        'firebase/firestore',
+        '@supabase/supabase-js',
       ],
     },
     resolve: {
