@@ -90,7 +90,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
   return (
     <header className="bg-[var(--surface)] border-b border-[var(--border)] pt-safe relative z-50 shrink-0 overscroll-none">
-      <div className="mt-[3mm] px-3 lg:px-4 h-12 lg:h-[54px] flex items-center justify-between gap-2 lg:gap-3">
+      <div className="mt-[3.5mm] lg:mt-[3mm] px-3 lg:px-4 h-12 lg:h-[54px] flex items-center justify-between gap-2 lg:gap-3">
       {/* Left: Brand + Desktop Tabs */}
       {!mobileSearchOpen && (() => {
         const activeMeta =
@@ -114,7 +114,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             >
               <ActiveTabIcon className="w-3.5 h-3.5" />
             </div>
-            <span className="font-display text-[15px] font-bold tracking-tight truncate">
+            <span className="font-display text-[17px] lg:text-[15px] font-bold tracking-tight truncate">
               {activeMeta.label}
             </span>
           </div>
@@ -243,7 +243,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             aria-label="Search"
             className="lg:hidden min-w-[36px] min-h-[40px] rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] relative"
           >
-            <Search className="w-4 h-4" />
+            <Search className="w-[18px] h-[18px]" />
             {(filters.query || hasActiveFilter) && (
               <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[var(--accent)]" />
             )}
@@ -258,7 +258,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           aria-label="Undo last change"
           className="min-w-[36px] min-h-[40px] lg:min-w-[32px] lg:min-h-[32px] lg:w-8 lg:h-8 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
         >
-          <Undo2 className="w-4 h-4" />
+          <Undo2 className="w-[18px] h-[18px] lg:w-4 lg:h-4" />
         </button>
 
         <button
@@ -273,7 +273,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               : 'text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)]'
           }`}
         >
-          <Palette className="w-4 h-4" />
+          <Palette className="w-[18px] h-[18px] lg:w-4 lg:h-4" />
         </button>
 
         {/* Overflow menu for workspace reset */}
@@ -285,7 +285,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             aria-label="Workspace options"
             className="min-w-[36px] min-h-[40px] lg:min-w-[32px] lg:min-h-[32px] lg:w-8 lg:h-8 rounded-lg flex items-center justify-center text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] cursor-pointer transition-colors"
           >
-            <MoreVertical className="w-4 h-4" />
+            <MoreVertical className="w-[18px] h-[18px] lg:w-4 lg:h-4" />
           </button>
 
           {dataMenuOpen && (
