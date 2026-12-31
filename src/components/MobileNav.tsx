@@ -22,7 +22,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onChangeTab }) 
       aria-label="Mobile Navigation"
       className="lg:hidden shrink-0 relative z-40 w-full bg-[var(--surface)] border-t border-[var(--border)] pb-nav-safe overscroll-none touch-none"
     >
-      <div className="relative grid grid-cols-4 h-[50px]">
+      <div className="relative grid grid-cols-4 h-[48px]">
         <span
           aria-hidden="true"
           className="pointer-events-none absolute top-0 left-0 w-1/4 h-0.5 flex justify-center transition-transform duration-[520ms] ease-[cubic-bezier(0.25,0.85,0.35,1)] motion-reduce:transition-none"
@@ -37,7 +37,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onChangeTab }) 
               key={key}
               type="button"
               onClick={() => onChangeTab(key)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 pt-1.5 pb-1 min-h-[44px] cursor-pointer transition-colors duration-200 ${
+              className={`relative flex flex-col items-center justify-end gap-0.5 pt-1.5 pb-1 min-h-[44px] cursor-pointer transition-colors duration-200 ${
                 active ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
               }`}
             >
@@ -46,7 +46,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onChangeTab }) 
                   active ? 'scale-105' : 'scale-100'
                 }`}
               />
-              <span className={`text-[10px] leading-tight tracking-tight whitespace-nowrap ${active ? 'font-bold' : 'font-medium'}`}>
+              <span className={`text-[10px] leading-[1.15] tracking-tight whitespace-nowrap ${active ? 'font-bold' : 'font-medium'}`}>
                 {label}
               </span>
             </button>

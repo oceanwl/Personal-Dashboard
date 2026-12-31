@@ -210,7 +210,7 @@ body,
 }
 
 .pb-nav-safe {
-  padding-bottom: clamp(0px, calc(env(safe-area-inset-bottom, 0px) - 18px), 16px);
+  padding-bottom: clamp(0px, calc(env(safe-area-inset-bottom, 0px) - 22px), 12px);
 }
 
 html,
