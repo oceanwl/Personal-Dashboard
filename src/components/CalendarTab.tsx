@@ -486,7 +486,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 
       {/* Agenda & Meeting Brief Column */}
       <aside className="bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-[var(--sh)] flex flex-col lg:max-h-[calc(100vh-96px)] overflow-hidden lg:sticky lg:top-0">
-        <div className="p-3 bg-[var(--s2)] border-b border-[var(--border)] flex flex-col gap-2 overflow-y-auto flex-1">
+        <div
+          data-scroll-container="true"
+          className="p-3 bg-[var(--s2)] border-b border-[var(--border)] flex flex-col gap-2 lg:overflow-y-auto lg:overscroll-y-contain flex-1"
+        >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--light)] tabular-nums">
               Selected · {fmtD(selectedDate)}
@@ -527,7 +530,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
           )}
         </div>
 
-        <div className="p-3 overflow-y-auto">
+        <div
+          data-scroll-container="true"
+          className="p-3 lg:overflow-y-auto lg:overscroll-y-contain"
+        >
           {activePrepEvent ? (
             <MeetingBriefEditor
               activePrepEvent={activePrepEvent}

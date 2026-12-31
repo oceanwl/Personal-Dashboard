@@ -26,8 +26,24 @@ export const MeetingBriefEditor: React.FC<MeetingBriefEditorProps> = ({
 
   useEffect(() => {
     if (autoFocus && taRef.current) {
-      taRef.current.focus();
-      taRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      const el = taRef.current;
+      el.focus({ preventScroll: true });
+      const scroller = el.closest('[data-scroll-container="true"], section');
+      if (scroller instanceof HTMLElement) {
+        const elRect = el.getBoundingClientRect();
+        const scrollerRect = scroller.getBoundingClientRect();
+        if (elRect.bottom > scrollerRect.bottom) {
+          scroller.scrollBy({
+            top: elRect.bottom - scrollerRect.bottom + 16,
+            behavior: 'smooth',
+          });
+        } else if (elRect.top < scrollerRect.top) {
+          scroller.scrollBy({
+            top: elRect.top - scrollerRect.top - 16,
+            behavior: 'smooth',
+          });
+        }
+      }
     }
   }, [activePrepEvent.prepKey, autoFocus]);
 

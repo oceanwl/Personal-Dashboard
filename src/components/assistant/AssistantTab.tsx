@@ -161,7 +161,7 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
   return (
     <div className="w-full max-w-[820px] mx-auto h-full lg:h-auto flex flex-col min-h-0">
       {/* Locked Chat Pillbox */}
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-[var(--sh)] flex flex-col flex-1 min-h-0 lg:flex-none lg:h-[calc(100vh-120px)] lg:min-h-[520px] lg:max-h-[760px] overflow-hidden">
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-[var(--sh)] flex flex-col flex-1 min-h-0 lg:flex-none lg:h-[calc(100vh-120px)] lg:min-h-[520px] lg:max-h-[760px] overflow-hidden overscroll-none">
         {messages.length > 0 && (
           <div className="px-3 py-1.5 border-b border-[var(--border)] flex items-center justify-end shrink-0">
             <button
@@ -293,7 +293,7 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
         <form
           onSubmit={(e) => void handleSubmit(e)}
           data-no-swipe
-          className="border-t border-[var(--border)] bg-[var(--s2)]/60 px-2.5 pt-2 pb-2.5 lg:px-3 lg:pt-2 lg:pb-3 flex flex-col gap-1.5 shrink-0"
+          className="border-t border-[var(--border)] bg-[var(--s2)]/60 px-2.5 pt-2 pb-2.5 lg:px-3 lg:pt-2 lg:pb-3 flex flex-col gap-1.5 shrink-0 overscroll-none"
         >
           <div className="flex items-center px-1">
             <AppSelect
@@ -352,7 +352,7 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
               onKeyDown={handleKeyDown}
               disabled={busy}
               placeholder="Ask about your data or request a change…"
-              className="assistant-composer-textarea flex-1 resize-none rounded-xl bg-[var(--input-bg)] border border-[var(--border)] focus:border-[var(--accent)] outline-none px-2.5 sm:px-3 py-2 text-[13px] text-[var(--text)] placeholder:text-[var(--light)] leading-snug max-h-[120px] disabled:opacity-60"
+              className="assistant-composer-textarea flex-1 resize-none rounded-xl bg-[var(--input-bg)] border border-[var(--border)] focus:border-[var(--accent)] outline-none px-2.5 sm:px-3 py-2 text-[13px] text-[var(--text)] placeholder:text-[var(--light)] leading-snug max-h-[120px] overscroll-y-contain disabled:opacity-60"
             />
             <button
               type="submit"

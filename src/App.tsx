@@ -170,6 +170,7 @@ export default function App() {
   });
   const assistantMessagesRef = useRef<AssistantMessage[]>(assistantMessages);
   assistantMessagesRef.current = assistantMessages;
+  const shellRef = useRef<HTMLDivElement>(null);
   const mobilePagerTrackRef = useRef<HTMLDivElement>(null);
   const pendingPanelResetTimersRef = useRef<Map<number, number>>(new Map());
   const touchSwipeRef = useRef<{
@@ -1368,6 +1369,137 @@ export default function App() {
         window.clearTimeout(timer);
       }
       timers.clear();
+    };
+  }, []);
+
+  const inWorkspace = !!user && ready && !needsSetup;
+  useEffect(() => {
+    const root = document.documentElement;
+    if (inWorkspace) {
+      root.classList.add('app-shell-active');
+    } else {
+      root.classList.remove('app-shell-active');
+    }
+    return () => {
+      root.classList.remove('app-shell-active');
+    };
+  }, [inWorkspace]);
+
+  useEffect(() => {
+    const mobileQuery = window.matchMedia('(max-width: 1023px)');
+    let settleTimers: number[] = [];
+    let rafId: number | null = null;
+
+    const isTextInput = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el.isContentEditable) return true;
+      const tag = el.tagName;
+      if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (tag === 'INPUT') {
+        const type = (el as HTMLInputElement).type.toLowerCase();
+        return !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(type);
+      }
+      return false;
+    };
+
+    const clearSettleTimers = () => {
+      for (const id of settleTimers) window.clearTimeout(id);
+      settleTimers = [];
+    };
+
+    const resetWindowScroll = () => {
+      if (window.scrollX !== 0 || window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+      if (document.documentElement.scrollTop !== 0) {
+        document.documentElement.scrollTop = 0;
+      }
+      if (document.body.scrollTop !== 0) {
+        document.body.scrollTop = 0;
+      }
+    };
+
+    const clearShellSize = () => {
+      const shell = shellRef.current;
+      if (!shell) return;
+      if (shell.style.height) shell.style.height = '';
+      if (shell.style.top) shell.style.top = '';
+      if (shell.style.bottom) shell.style.bottom = '';
+    };
+
+    const syncViewport = () => {
+      if (!mobileQuery.matches) {
+        clearShellSize();
+        return;
+      }
+
+      const shell = shellRef.current;
+      const vv = window.visualViewport;
+      const layoutHeight = Math.max(
+        window.innerHeight || 0,
+        document.documentElement.clientHeight || 0
+      );
+      const keyboardLikelyOpen =
+        !!vv &&
+        isTextInput(document.activeElement) &&
+        layoutHeight - vv.height > 120;
+
+      if (keyboardLikelyOpen && vv && shell) {
+        shell.style.top = `${Math.max(0, Math.round(vv.offsetTop))}px`;
+        shell.style.height = `${Math.round(vv.height)}px`;
+        shell.style.bottom = 'auto';
+        return;
+      }
+
+      clearShellSize();
+      resetWindowScroll();
+    };
+
+    const scheduleSync = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        syncViewport();
+      });
+    };
+
+    const handleFocusIn = (e: FocusEvent) => {
+      if (!isTextInput(e.target)) return;
+      clearSettleTimers();
+      scheduleSync();
+    };
+
+    const handleFocusOut = (e: FocusEvent) => {
+      if (isTextInput(e.relatedTarget)) return;
+      clearSettleTimers();
+      scheduleSync();
+      for (const delay of [80, 220, 420]) {
+        settleTimers.push(
+          window.setTimeout(() => {
+            if (!isTextInput(document.activeElement)) {
+              syncViewport();
+            }
+          }, delay)
+        );
+      }
+    };
+
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', scheduleSync);
+    vv?.addEventListener('scroll', scheduleSync);
+    window.addEventListener('resize', scheduleSync);
+    document.addEventListener('focusin', handleFocusIn);
+    document.addEventListener('focusout', handleFocusOut);
+
+    return () => {
+      clearSettleTimers();
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      vv?.removeEventListener('resize', scheduleSync);
+      vv?.removeEventListener('scroll', scheduleSync);
+      window.removeEventListener('resize', scheduleSync);
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('focusout', handleFocusOut);
+      clearShellSize();
     };
   }, []);
 
@@ -2876,7 +3008,10 @@ export default function App() {
   }
 
   return (
-    <div className="h-dvh lg:h-screen flex flex-col bg-[var(--bg)] text-[var(--text)] overflow-hidden">
+    <div
+      ref={shellRef}
+      className="app-shell flex flex-col bg-[var(--bg)] text-[var(--text)] overscroll-none"
+    >
       <TopHeader
         appTab={appTab}
         onSetAppTab={(t) => {
@@ -2918,7 +3053,8 @@ export default function App() {
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Center Main Area */}
         <main
-          className={`flex-1 min-w-0 min-h-0 lg:overflow-y-auto lg:pb-10 ${
+          data-scroll-container="true"
+          className={`flex-1 min-w-0 min-h-0 lg:overflow-y-auto lg:pb-10 overscroll-none ${
             isFiltering ? 'overflow-y-auto pb-6' : 'overflow-hidden flex flex-col lg:block'
           }`}
           onTouchStart={handleMainTouchStart}
@@ -3006,7 +3142,7 @@ export default function App() {
             </div>
           ) : (
             <div
-              className="lg:hidden relative flex-1 min-h-0 w-full overflow-x-clip overflow-y-hidden touch-pan-y"
+              className="lg:hidden relative flex-1 min-h-0 w-full overflow-x-clip overflow-y-hidden touch-pan-y overscroll-none"
               onScroll={(e) => {
                 if (e.currentTarget.scrollLeft !== 0) {
                   e.currentTarget.scrollLeft = 0;
@@ -3026,6 +3162,7 @@ export default function App() {
                 }}
               >
                 <section
+                  data-scroll-container="true"
                   aria-hidden={mobileTab !== 'expense'}
                   inert={mobileTab !== 'expense'}
                   className="w-1/4 min-w-0 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-6"
@@ -3049,6 +3186,7 @@ export default function App() {
                   </div>
                 </section>
                 <section
+                  data-scroll-container="true"
                   aria-hidden={mobileTab !== 'tasks'}
                   inert={mobileTab !== 'tasks'}
                   className="w-1/4 min-w-0 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-6"
@@ -3058,6 +3196,7 @@ export default function App() {
                   </div>
                 </section>
                 <section
+                  data-scroll-container="true"
                   aria-hidden={mobileTab !== 'calendar'}
                   inert={mobileTab !== 'calendar'}
                   className="w-1/4 min-w-0 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-6"
@@ -3067,7 +3206,7 @@ export default function App() {
                 <section
                   aria-hidden={mobileTab !== 'assistant'}
                   inert={mobileTab !== 'assistant'}
-                  className="w-1/4 min-w-0 shrink-0 h-full overflow-hidden px-3.5 pt-3.5 pb-3"
+                  className="w-1/4 min-w-0 shrink-0 h-full overflow-hidden overscroll-none px-3.5 pt-3.5 pb-3.5"
                 >
                   <div className="h-full max-w-2xl mx-auto flex flex-col min-h-0">
                     <AssistantTab

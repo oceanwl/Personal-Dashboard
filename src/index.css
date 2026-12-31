@@ -211,8 +211,33 @@ body,
 
 html,
 body {
+  background-color: var(--bg);
   overflow-x: clip;
   max-width: 100%;
+  overscroll-behavior: none;
+}
+
+html.app-shell-active,
+html.app-shell-active body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.app-shell {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+@media (min-width: 1024px) {
+  .app-shell {
+    position: relative;
+    inset: auto;
+    height: 100vh;
+  }
 }
 
 /* Prevent iOS Safari / installed PWA auto-zoom ("screen expanding") when focusing inputs */
