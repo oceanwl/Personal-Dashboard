@@ -108,6 +108,26 @@ class AppErrorBoundary extends React.Component<
   }
 }
 
+if (typeof window !== 'undefined') {
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    window.matchMedia?.('(display-mode: fullscreen)').matches ||
+    (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+  if (isStandalone) {
+    document.documentElement.classList.add('pwa-standalone');
+  }
+
+  if ('serviceWorker' in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
+    let refreshing = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || refreshing) return;
+      refreshing = true;
+      window.location.reload();
+    });
+  }
+}
+
 createRoot(document.getElementById('root')!).render(
   <AppErrorBoundary>
     <App />

@@ -234,14 +234,34 @@ html.app-shell-active body {
 }
 
 .app-shell {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
   width: 100%;
+  height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
+}
+
+/* Installed Home Screen PWAs: bypass 100dvh / fixed-inset bottom gap bug in WebKit */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html.app-shell-active,
+  html.app-shell-active body {
+    height: 100vh;
+    min-height: 100vh;
+  }
+
+  .app-shell {
+    height: 100vh;
+  }
+}
+
+html.pwa-standalone.app-shell-active,
+html.pwa-standalone.app-shell-active body {
+  height: 100vh;
+  min-height: 100vh;
+}
+
+html.pwa-standalone .app-shell {
+  height: 100vh;
 }
 
 @media (min-width: 1024px) {
