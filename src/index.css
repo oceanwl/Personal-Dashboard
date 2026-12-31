@@ -217,19 +217,38 @@ body {
   overscroll-behavior: none;
 }
 
-html.app-shell-active,
+html.app-shell-active {
+  background-color: var(--surface);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 html.app-shell-active body {
-  height: 100%;
+  background-color: var(--surface);
   overflow: hidden;
   overscroll-behavior: none;
 }
 
 .app-shell {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   width: 100%;
   overflow: hidden;
   overscroll-behavior: none;
+}
+
+/* iOS standalone PWAs with viewport-fit=cover can clip fixed inset:0 above the home indicator */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    .app-shell {
+      height: 100vh;
+      height: 100lvh;
+      bottom: auto;
+    }
+  }
 }
 
 @media (min-width: 1024px) {

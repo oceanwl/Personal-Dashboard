@@ -169,7 +169,7 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
                 >
                   6-Digit Verification Code (Recommended for Mobile App)
                 </label>
-                <div className="flex gap-2">
+                <div className="flex gap-2 min-w-0">
                   <input
                     id="auth-otp"
                     type="text"
@@ -183,14 +183,14 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
                     }}
                     placeholder="123456"
                     disabled={loading}
-                    className="flex-1 h-11 px-3.5 rounded-xl bg-[var(--s2)] border border-[var(--border)] font-mono-num tracking-[0.22em] text-center text-[16px] text-[var(--text)] placeholder:text-[var(--light)] placeholder:tracking-normal outline-none focus:bg-[var(--input-bg)] focus:border-[var(--accent)] transition-colors"
+                    className="flex-1 min-w-0 w-0 h-11 px-3 rounded-xl bg-[var(--s2)] border border-[var(--border)] font-mono-num tracking-[0.22em] text-center text-[16px] text-[var(--text)] placeholder:text-[var(--light)] placeholder:tracking-normal outline-none focus:bg-[var(--input-bg)] focus:border-[var(--accent)] transition-colors"
                   />
                   <button
                     type="submit"
                     disabled={loading || otpCode.trim().length < 6}
-                    className="px-4 h-11 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                    className="px-4 h-11 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors shrink-0"
                   >
-                    <KeyRound className="w-3.5 h-3.5" />
+                    <KeyRound className="w-3.5 h-3.5 shrink-0" />
                     {loading ? 'Verifying…' : 'Verify'}
                   </button>
                 </div>
