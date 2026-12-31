@@ -209,6 +209,10 @@ body,
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+.pb-nav-safe {
+  padding-bottom: clamp(0px, calc(env(safe-area-inset-bottom, 0px) - 18px), 16px);
+}
+
 html,
 body {
   background-color: var(--bg);
