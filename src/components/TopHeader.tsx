@@ -89,7 +89,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   }, [dataMenuOpen]);
 
   return (
-    <header className="bg-[var(--surface)] border-b-[1.5px] border-[var(--bh)] shadow-[0_6px_18px_rgba(0,0,0,0.18)] pt-safe relative z-50 shrink-0 overscroll-none">
+    <header className="bg-[var(--surface)] border-b-[1.5px] border-[var(--bh)] shadow-[0_6px_18px_rgba(0,0,0,0.18)] pt-header-safe sticky top-0 z-50 shrink-0 overscroll-none">
       <div className="mt-[3.5mm] lg:mt-[3mm] px-3 lg:px-4 h-12 lg:h-[54px] flex items-center justify-between gap-2 lg:gap-3">
       {/* Left: Brand + Desktop Tabs */}
       {!mobileSearchOpen && (() => {
@@ -104,7 +104,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         const ActiveTabIcon = activeMeta.Icon;
         return (
         <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-none lg:shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 lg:w-[138px] lg:shrink-0">
             <div
               className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-white"
               style={{
@@ -119,7 +119,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </span>
           </div>
 
-          <div className="hidden lg:inline-flex bg-[var(--s2)] border border-[var(--border)] rounded-lg p-[3px] gap-0.5 ml-2">
+          <div className="hidden lg:inline-flex bg-[var(--s2)] border border-[var(--border)] rounded-lg p-[3px] gap-0.5 ml-3">
             <button
               type="button"
               onClick={() => onSetAppTab('expense')}
