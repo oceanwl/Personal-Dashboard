@@ -240,17 +240,6 @@ html.app-shell-active body {
   overscroll-behavior: none;
 }
 
-/* iOS standalone PWAs with viewport-fit=cover can clip fixed inset:0 above the home indicator */
-@supports (-webkit-touch-callout: none) {
-  @media (display-mode: standalone), (display-mode: fullscreen) {
-    .app-shell {
-      height: 100vh;
-      height: 100lvh;
-      bottom: auto;
-    }
-  }
-}
-
 @media (min-width: 1024px) {
   .app-shell {
     position: relative;

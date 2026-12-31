@@ -168,16 +168,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               </button>
               <button
                 type="button"
-                disabled={isSyncing}
-                onClick={onSyncCalendars}
-                title={isSyncing ? 'Syncing…' : 'Sync calendars'}
-                aria-label={isSyncing ? 'Syncing calendars' : 'Sync calendars'}
-                className="w-8 h-8 rounded-lg border border-[var(--border)] text-[var(--muted)] hover:bg-[var(--s2)] hover:text-[var(--text)] disabled:opacity-60 flex items-center justify-center cursor-pointer transition-colors"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              </button>
-              <button
-                type="button"
                 onClick={() => onAddTaskForDate(selectedDate)}
                 title="Add task"
                 aria-label="Add task"

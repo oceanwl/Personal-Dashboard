@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { SignInScreen, WorkspaceSetupScreen } from './components/AuthGate';
 import { AssistantTab } from './components/assistant/AssistantTab';
 import { CalendarSettingsModal } from './components/CalendarSettingsModal';
@@ -180,6 +181,13 @@ export default function App() {
     width: number;
     startIdx: number;
     locked: 'x' | 'y' | null;
+  } | null>(null);
+  const [calPullPx, setCalPullPx] = useState(0);
+  const calPullRef = useRef<{
+    startX: number;
+    startY: number;
+    pulling: boolean;
+    pullPx: number;
   } | null>(null);
 
   const [expenseData, setExpenseData] = useState<ExpenseData>(
@@ -1419,17 +1427,20 @@ export default function App() {
       }
     };
 
-    const clearShellSize = () => {
+    const clearKbOffset = () => {
       const shell = shellRef.current;
       if (!shell) return;
       if (shell.style.height) shell.style.height = '';
       if (shell.style.top) shell.style.top = '';
       if (shell.style.bottom) shell.style.bottom = '';
+      if (shell.style.getPropertyValue('--kb-offset')) {
+        shell.style.removeProperty('--kb-offset');
+      }
     };
 
     const syncViewport = () => {
       if (!mobileQuery.matches) {
-        clearShellSize();
+        clearKbOffset();
         return;
       }
 
@@ -1439,19 +1450,30 @@ export default function App() {
         window.innerHeight || 0,
         document.documentElement.clientHeight || 0
       );
+      const coveredByKeyboard = vv
+        ? Math.max(0, layoutHeight - (vv.height + vv.offsetTop))
+        : 0;
       const keyboardLikelyOpen =
         !!vv &&
         isTextInput(document.activeElement) &&
-        layoutHeight - vv.height > 120;
+        coveredByKeyboard > 120;
 
-      if (keyboardLikelyOpen && vv && shell) {
-        shell.style.top = `${Math.max(0, Math.round(vv.offsetTop))}px`;
-        shell.style.height = `${Math.round(vv.height)}px`;
-        shell.style.bottom = 'auto';
-        return;
+      if (shell) {
+        // Keep the shell and bottom tab bar locked flush to the viewport at all times.
+        if (shell.style.height) shell.style.height = '';
+        if (shell.style.top) shell.style.top = '';
+        if (shell.style.bottom) shell.style.bottom = '';
+
+        if (keyboardLikelyOpen) {
+          const navEl = shell.querySelector('nav[aria-label="Mobile Navigation"]');
+          const navHeight = navEl ? navEl.getBoundingClientRect().height : 0;
+          const offset = Math.max(0, Math.round(coveredByKeyboard - navHeight));
+          shell.style.setProperty('--kb-offset', `${offset}px`);
+        } else if (shell.style.getPropertyValue('--kb-offset')) {
+          shell.style.removeProperty('--kb-offset');
+        }
       }
 
-      clearShellSize();
       resetWindowScroll();
     };
 
@@ -1499,7 +1521,7 @@ export default function App() {
       window.removeEventListener('resize', scheduleSync);
       document.removeEventListener('focusin', handleFocusIn);
       document.removeEventListener('focusout', handleFocusOut);
-      clearShellSize();
+      clearKbOffset();
     };
   }, []);
 
@@ -3165,7 +3187,7 @@ export default function App() {
                   data-scroll-container="true"
                   aria-hidden={mobileTab !== 'expense'}
                   inert={mobileTab !== 'expense'}
-                  className="w-1/4 min-w-0 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-6"
+                  className="w-1/4 min-w-0 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-[calc(1.5rem+var(--kb-offset,0px))]"
                 >
                   <div className="max-w-2xl mx-auto">
                     <ExpenseTab
@@ -3189,7 +3211,7 @@ export default function App() {
                   data-scroll-container="true"
                   aria-hidden={mobileTab !== 'tasks'}
                   inert={mobileTab !== 'tasks'}
-                  className="w-1/4 min-w-0 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-6"
+                  className="w-1/4 min-w-0 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-[calc(1.5rem+var(--kb-offset,0px))]"
                 >
                   <div className="max-w-2xl mx-auto">
                     {renderTrackerWorkspace(true)}
@@ -3199,14 +3221,120 @@ export default function App() {
                   data-scroll-container="true"
                   aria-hidden={mobileTab !== 'calendar'}
                   inert={mobileTab !== 'calendar'}
-                  className="w-1/4 min-w-0 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-6"
+                  className="w-1/4 min-w-0 shrink-0 h-full overflow-y-auto overscroll-y-contain px-3.5 pt-3.5 pb-[calc(1.5rem+var(--kb-offset,0px))]"
+                  onTouchStart={(e) => {
+                    if (
+                      mobileTab !== 'calendar' ||
+                      isFiltering ||
+                      isSyncing ||
+                      e.touches.length !== 1 ||
+                      e.currentTarget.scrollTop > 0 ||
+                      shouldIgnoreSwipeStart(e.target, e.currentTarget)
+                    ) {
+                      calPullRef.current = null;
+                      return;
+                    }
+                    const touch = e.touches[0];
+                    calPullRef.current = {
+                      startX: touch.clientX,
+                      startY: touch.clientY,
+                      pulling: false,
+                      pullPx: 0,
+                    };
+                  }}
+                  onTouchMove={(e) => {
+                    const st = calPullRef.current;
+                    if (!st) return;
+                    if (e.touches.length !== 1 || isSyncing) {
+                      calPullRef.current = null;
+                      setCalPullPx(0);
+                      return;
+                    }
+                    const touch = e.touches[0];
+                    const dx = touch.clientX - st.startX;
+                    const dy = touch.clientY - st.startY;
+                    if (!st.pulling) {
+                      if (Math.abs(dx) > 8 && Math.abs(dx) >= Math.abs(dy)) {
+                        calPullRef.current = null;
+                        return;
+                      }
+                      if (dy <= 0 || e.currentTarget.scrollTop > 0) {
+                        calPullRef.current = null;
+                        return;
+                      }
+                      if (dy > 8 && dy > Math.abs(dx) * 1.15) {
+                        st.pulling = true;
+                      } else {
+                        return;
+                      }
+                    }
+                    if (dy <= 0) {
+                      st.pullPx = 0;
+                      setCalPullPx(0);
+                      return;
+                    }
+                    const damped = Math.min(84, dy * 0.55);
+                    st.pullPx = damped;
+                    setCalPullPx(damped);
+                  }}
+                  onTouchEnd={() => {
+                    const st = calPullRef.current;
+                    calPullRef.current = null;
+                    if (st && st.pulling && st.pullPx >= 56 && !isSyncing) {
+                      setCalPullPx(0);
+                      void handleSyncFeeds(true);
+                    } else if (st && st.pullPx > 0) {
+                      setCalPullPx(0);
+                    }
+                  }}
+                  onTouchCancel={() => {
+                    calPullRef.current = null;
+                    setCalPullPx(0);
+                  }}
                 >
-                  <div className="max-w-2xl mx-auto">{calendarNode}</div>
+                  <div className="max-w-2xl mx-auto">
+                    <div
+                      aria-live="polite"
+                      className="lg:hidden overflow-hidden flex items-center justify-center"
+                      style={{
+                        height: isSyncing ? 40 : calPullPx,
+                        transition:
+                          calPullRef.current?.pulling ? 'none' : 'height 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                      }}
+                    >
+                      {(isSyncing || calPullPx > 8) && (
+                        <div
+                          className={`inline-flex items-center gap-1.5 text-[11.5px] font-semibold pb-2 ${
+                            isSyncing || calPullPx >= 56
+                              ? 'text-[var(--accent)]'
+                              : 'text-[var(--muted)]'
+                          }`}
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
+                            style={
+                              isSyncing
+                                ? undefined
+                                : { transform: `rotate(${Math.min(180, calPullPx * 3)}deg)` }
+                            }
+                          />
+                          <span>
+                            {isSyncing
+                              ? 'Syncing…'
+                              : calPullPx >= 56
+                                ? 'Release to sync'
+                                : 'Pull to sync'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    {calendarNode}
+                  </div>
                 </section>
                 <section
                   aria-hidden={mobileTab !== 'assistant'}
                   inert={mobileTab !== 'assistant'}
-                  className="w-1/4 min-w-0 shrink-0 h-full overflow-hidden overscroll-none px-3.5 pt-3.5 pb-3.5"
+                  className="w-1/4 min-w-0 shrink-0 h-full overflow-hidden overscroll-none px-3.5 pt-3.5 pb-[calc(0.875rem+var(--kb-offset,0px))]"
                 >
                   <div className="h-full max-w-2xl mx-auto flex flex-col min-h-0">
                     <AssistantTab
