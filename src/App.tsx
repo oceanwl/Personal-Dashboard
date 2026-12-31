@@ -1394,6 +1394,7 @@ export default function App() {
   }, [inWorkspace]);
 
   useEffect(() => {
+    if (!inWorkspace) return;
     const mobileQuery = window.matchMedia('(max-width: 1023px)');
     let settleTimers: number[] = [];
     let rafId: number | null = null;
@@ -1469,7 +1470,9 @@ export default function App() {
           const navHeight = navEl ? navEl.getBoundingClientRect().height : 0;
           const offset = Math.max(0, Math.round(coveredByKeyboard - navHeight));
           shell.style.setProperty('--kb-offset', `${offset}px`);
-        } else if (shell.style.getPropertyValue('--kb-offset')) {
+          return;
+        }
+        if (shell.style.getPropertyValue('--kb-offset')) {
           shell.style.removeProperty('--kb-offset');
         }
       }
@@ -1523,7 +1526,7 @@ export default function App() {
       document.removeEventListener('focusout', handleFocusOut);
       clearKbOffset();
     };
-  }, []);
+  }, [inWorkspace]);
 
   const handleSelectMobileTab = (t: MobileTab, resetExpense = true) => {
     const nextIdx = Math.max(0, MOBILE_TAB_ORDER.indexOf(t));

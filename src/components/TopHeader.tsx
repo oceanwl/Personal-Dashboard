@@ -89,7 +89,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   }, [dataMenuOpen]);
 
   return (
-    <header className="bg-[var(--surface)] border-b border-[var(--border)] pt-safe relative z-50 shrink-0 overscroll-none">
+    <header className="bg-[var(--surface)] border-b-[1.5px] border-[var(--bh)] shadow-[0_6px_18px_rgba(0,0,0,0.18)] pt-safe relative z-50 shrink-0 overscroll-none">
       <div className="mt-[3.5mm] lg:mt-[3mm] px-3 lg:px-4 h-12 lg:h-[54px] flex items-center justify-between gap-2 lg:gap-3">
       {/* Left: Brand + Desktop Tabs */}
       {!mobileSearchOpen && (() => {
