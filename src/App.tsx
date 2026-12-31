@@ -2954,6 +2954,7 @@ export default function App() {
               calendarNode
             ) : appTab === 'assistant' ? (
               <AssistantTab
+                isActive={appTab === 'assistant'}
                 messages={assistantMessages}
                 busy={assistantBusy}
                 selectedModel={assistantModel}
@@ -3004,7 +3005,14 @@ export default function App() {
               />
             </div>
           ) : (
-            <div className="lg:hidden relative flex-1 min-h-0 w-full overflow-x-clip overflow-y-hidden touch-pan-y">
+            <div
+              className="lg:hidden relative flex-1 min-h-0 w-full overflow-x-clip overflow-y-hidden touch-pan-y"
+              onScroll={(e) => {
+                if (e.currentTarget.scrollLeft !== 0) {
+                  e.currentTarget.scrollLeft = 0;
+                }
+              }}
+            >
               <div
                 ref={mobilePagerTrackRef}
                 className="mobile-pager-track absolute top-0 bottom-0 left-0 flex w-[400%] will-change-transform"
@@ -3063,6 +3071,7 @@ export default function App() {
                 >
                   <div className="h-full max-w-2xl mx-auto flex flex-col min-h-0">
                     <AssistantTab
+                      isActive={mobileTab === 'assistant'}
                       messages={assistantMessages}
                       busy={assistantBusy}
                       selectedModel={assistantModel}

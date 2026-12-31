@@ -29,6 +29,7 @@ interface AssistantTabProps {
   onSendMessage: (text: string) => Promise<void>;
   onClearChat: () => void;
   onNavigateTab: (appTab: AppTab, mobileTab: MobileTab) => void;
+  isActive?: boolean;
 }
 
 const STARTER_PROMPTS = [
@@ -111,14 +112,24 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
   onSendMessage,
   onClearChat,
   onNavigateTab,
+  isActive = true,
 }) => {
   const [draft, setDraft] = useState('');
-  const endRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const prevActiveRef = useRef(isActive);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, busy]);
+    const justActivated = isActive && !prevActiveRef.current;
+    prevActiveRef.current = isActive;
+    if (!isActive || (messages.length === 0 && !busy)) return;
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: justActivated ? 'auto' : 'smooth',
+    });
+  }, [messages.length, busy, isActive]);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -168,6 +179,7 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
 
         {/* Message / Empty State Area */}
         <div
+          ref={messagesContainerRef}
           className={`flex-1 min-h-0 px-3 py-3 lg:p-5 ${
             messages.length === 0
               ? 'overflow-y-auto overscroll-y-contain flex flex-col'
@@ -275,8 +287,6 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
               </div>
             </div>
           )}
-
-          <div ref={endRef} />
         </div>
 
         {/* Composer with integrated model selector */}
